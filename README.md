@@ -437,8 +437,12 @@ nep-API en bootsen de placeholder-vervanging van Jellyseerr na.
 
 ## Releases
 
-Elke push naar `main` wordt getest en als `:main` naar ghcr.io gezet. Een
-release maak je door een versietag te pushen:
+Elke push naar `main` wordt getest en als `:main` naar ghcr.io gezet. Nieuwe
+functies gaan eerst naar de branch `beta`; elke push daarheen wordt `:beta`.
+Om die ontwikkelversie te testen, zet je in `compose.yaml` de image op
+`ghcr.io/yellowducky26/ducky-craft-bot:beta` en draai je
+`docker compose pull && docker compose up -d`. Terug naar de gewone versie: weer
+`:latest`. Een release maak je door een versietag te pushen:
 
 ```bash
 git tag -a v1.1.0 -m "v1.1.0"

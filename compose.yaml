@@ -2,7 +2,8 @@
 # Updaten: `docker compose pull && docker compose up -d`.
 #
 # Image-tags: :latest = laatste release, :1 / :1.2 = vastzetten op een versie,
-# :main = elke push naar main (nieuwste, maar nog niet uitgebracht).
+# :main = elke push naar main (nieuwste, maar nog niet uitgebracht),
+# :beta = de ontwikkelversie van de beta-branch (om te testen, kan stuk zijn).
 services:
   ducky-craft-bot:
     image: ghcr.io/yellowducky26/ducky-craft-bot:latest

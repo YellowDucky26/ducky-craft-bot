@@ -1,6 +1,7 @@
 # Test, bouw en publiceer de Docker-image op ghcr.io.
 #
 #   push naar main      -> ghcr.io/yellowducky26/ducky-craft-bot:main  (+ :sha-xxxxxxx)
+#   push naar beta      -> :beta (+ :sha-xxxxxxx), de ontwikkelversie om te testen
 #   tag vX.Y.Z pushen   -> :X.Y.Z, :X.Y, :X en :latest, plus een GitHub-release
 #   tag vX.Y.Z-rc.1     -> alleen :X.Y.Z-rc.1, release als pre-release
 #   pull request        -> alleen testen en bouwen, niets publiceren
@@ -8,7 +9,7 @@ name: Docker
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
     tags: ["v*.*.*"]
   pull_request:
     branches: [main]
