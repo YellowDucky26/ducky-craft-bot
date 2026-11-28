@@ -7,15 +7,16 @@ staat de pagina uit.
 import asyncio
 import hashlib
 import hmac
+import io
 import json
 import logging
 import secrets
 import time
 from collections import defaultdict, deque
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import discord
 from aiohttp import web
@@ -43,8 +44,12 @@ CSP = (
     "form-action 'self'"
 )
 MAX_DM = 2000            # Discord-limiet voor één bericht
+MAX_FILES = 10           # Discord-limiet voor bijlagen per bericht
+DM_UPLOAD_LIMIT = 10 * 1024 * 1024  # bots: 10 MB per bericht; in een geboostte server meer
 HISTORY_PAGE = 50
 MEMBER_RESULTS = 20
+# Verplichte header bij POST naar de API: een andere site kan die niet meesturen zonder CORS-toestemming.
+CSRF_HEADER = "X-Kwakkel"
 STATIC_TYPES = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".html": "text/html"}
 
 
@@ -150,7 +155,8 @@ async def integrations(bot: "DuckyBot") -> list[dict[str, Any]]:
             ("Latentie", f"{latency:.0f} ms" if latency is not None else "onbekend"),
             ("Leden", str(guild.member_count) if guild and guild.member_count else "onbekend"),
             ("Slash-commando's", str(bot.synced_commands)),
-            ("Message Content Intent", "aan" if bot.intents.message_content else "uit (niet nodig)"),
+            ("Message Content Intent", "aan" if bot.intents.message_content
+             else "uit: in kanalen zie je de tekst van leden niet (MESSAGE_CONTENT_INTENT)"),
         ],
     ))
 
@@ -318,11 +324,22 @@ def moderation(bot: "DuckyBot") -> dict[str, Any]:
 
 def serialize_message(bot: "DuckyBot", message: discord.Message) -> dict[str, Any]:
     me = bot.user.id if bot.user else 0
+    author = message.author
+    from_user = author.id != me
+    empty = not (message.content or message.embeds or message.attachments or message.stickers)
     return {
         "id": str(message.id),
+        "author": {
+            "id": str(author.id),
+            "name": getattr(author, "display_name", None) or getattr(author, "name", "?"),
+            "avatar": author.display_avatar.url if getattr(author, "display_avatar", None) else None,
+            "bot": bool(getattr(author, "bot", False)),
+        },
+        # Zonder Message Content Intent geeft Discord bij kanaalberichten van anderen geen inhoud.
+        "content_hidden": empty and from_user and not bot.intents.message_content and message.guild is not None,
         "ts": message.created_at.timestamp(),
         "edited": message.edited_at is not None,
-        "from_user": message.author.id != me,
+        "from_user": from_user,
         "text": message.content,
         "embeds": [
             {"title": e.title or "", "description": (e.description or "")[:1500], "url": e.url or ""}
@@ -342,6 +359,144 @@ async def dm_channel(bot: "DuckyBot", user_id: int) -> tuple[discord.User, disco
     user = bot.get_user(user_id) or await bot.fetch_user(user_id)
     channel = user.dm_channel or await user.create_dm()
     return user, channel
+
+
+# --- versturen (DM's en kanalen) --------------------------------------------------------
+
+@dataclass
+class Outgoing:
+    text: str = ""
+    files: list[tuple[str, bytes]] = field(default_factory=list)
+    pings: bool = False
+
+
+class OutgoingError(Exception):
+    def __init__(self, status: int, text: str):
+        super().__init__(text)
+        self.status = status
+        self.text = text
+
+
+def human_size(size: int) -> str:
+    return f"{size / 1024 / 1024:.0f} MB" if size >= 1024 * 1024 else f"{size // 1024} kB"
+
+
+async def read_outgoing(request: web.Request, upload_limit: int) -> Outgoing:
+    """Tekst en bijlagen uit JSON of multipart/form-data; bijlagen samen hooguit ``upload_limit`` bytes."""
+    out = Outgoing()
+    if request.content_type == "application/json":
+        try:
+            body = await request.json()
+        except ValueError:
+            raise OutgoingError(400, "Geen geldige JSON.")
+        if not isinstance(body, dict):
+            raise OutgoingError(400, "Verwacht een JSON-object.")
+        out.text = str(body.get("text") or "").strip()
+        out.pings = body.get("pings") is True
+    elif request.content_type == "multipart/form-data":
+        reader = await request.multipart()
+        total = 0
+        async for part in reader:
+            if part.name == "text":
+                out.text = (await part.text())[: MAX_DM * 2].strip()
+            elif part.name == "pings":
+                out.pings = (await part.text()).strip() in ("1", "true", "on")
+            elif part.name == "files" and part.filename:
+                if len(out.files) >= MAX_FILES:
+                    raise OutgoingError(400, f"Hooguit {MAX_FILES} bijlagen per bericht.")
+                chunks = []
+                while chunk := await part.read_chunk(256 * 1024):
+                    total += len(chunk)
+                    if total > upload_limit:
+                        raise OutgoingError(413, f"De bijlagen zijn samen groter dan {human_size(upload_limit)}; "
+                                                 "dat laat Discord hier niet toe.")
+                    chunks.append(chunk)
+                # alleen de naam, geen (gecodeerd) pad; ook niet met Windows-backslashes
+                name = Path(unquote(part.filename).replace("\\", "/")).name[:100] or "bestand"
+                out.files.append((name, b"".join(chunks)))
+    else:
+        raise OutgoingError(415, "Stuur JSON of een formulier met bestanden.")
+    if not out.text and not out.files:
+        raise OutgoingError(400, "Het bericht is leeg.")
+    if len(out.text) > MAX_DM:
+        raise OutgoingError(400, f"Een bericht mag hooguit {MAX_DM} tekens hebben.")
+    return out
+
+
+async def deliver(channel: discord.abc.Messageable, out: Outgoing) -> discord.Message:
+    files = [discord.File(io.BytesIO(data), filename=name) for name, data in out.files]
+    mentions = discord.AllowedMentions.all() if out.pings else discord.AllowedMentions.none()
+    return await channel.send(out.text or None, files=files, allowed_mentions=mentions)
+
+
+# --- kanalen ----------------------------------------------------------------------------
+
+SENDABLE = (discord.TextChannel, discord.VoiceChannel, discord.StageChannel, discord.Thread)
+
+
+def channel_kind(channel: Any) -> str:
+    if isinstance(channel, discord.Thread):
+        return "draadje"
+    if isinstance(channel, discord.ForumChannel):
+        return "forum"
+    if isinstance(channel, discord.StageChannel):
+        return "podium"
+    if isinstance(channel, discord.VoiceChannel):
+        return "spraak"
+    if isinstance(channel, discord.TextChannel) and channel.is_news():
+        return "aankondigingen"
+    return "tekst"
+
+
+def channel_info(channel: Any, me: discord.Member) -> dict[str, Any]:
+    perms = channel.permissions_for(me)
+    in_thread = isinstance(channel, discord.Thread)
+    sendable = isinstance(channel, SENDABLE)
+    return {
+        "id": str(channel.id),
+        "name": channel.name,
+        "kind": channel_kind(channel),
+        "topic": getattr(channel, "topic", None) or "",
+        "can_read": sendable and perms.read_message_history,
+        "can_send": sendable and (perms.send_messages_in_threads if in_thread else perms.send_messages),
+        "can_attach": sendable and perms.attach_files,
+        "can_ping_everyone": perms.mention_everyone,
+    }
+
+
+def list_channels(bot: "DuckyBot") -> list[dict[str, Any]]:
+    """Alle kanalen waar de bot kan kijken, per categorie, met actieve draadjes onder hun kanaal."""
+    guild = bot.get_guild(bot.config.guild_id)
+    me = guild.me if guild else None
+    if guild is None or me is None:
+        return []
+    threads: dict[int, list[discord.Thread]] = {}
+    for thread in guild.threads:
+        if not thread.archived and thread.permissions_for(me).view_channel:
+            threads.setdefault(thread.parent_id, []).append(thread)
+    categories = []
+    for category, channels in guild.by_category():
+        rows = []
+        for channel in channels:
+            if not isinstance(channel, (*SENDABLE, discord.ForumChannel)) or not channel.permissions_for(me).view_channel:
+                continue
+            info = channel_info(channel, me)
+            info["threads"] = [channel_info(t, me) for t in sorted(threads.get(channel.id, []), key=lambda t: t.name.casefold())]
+            if info["kind"] == "forum" and not info["threads"]:
+                continue  # een forum zonder open draadjes heeft hier niets te bieden
+            rows.append(info)
+        if rows:
+            categories.append({"id": str(category.id) if category else None,
+                               "name": category.name if category else "Zonder categorie", "channels": rows})
+    return categories
+
+
+def resolve_channel(bot: "DuckyBot", channel_id: int) -> Any:
+    guild = bot.get_guild(bot.config.guild_id)
+    channel = guild.get_channel_or_thread(channel_id) if guild else None
+    if channel is None or guild is None or guild.me is None or not channel.permissions_for(guild.me).view_channel:
+        return None
+    return channel
 
 
 def search_members(bot: "DuckyBot", query: str) -> list[dict[str, Any]]:
@@ -520,8 +675,9 @@ def setup_admin(app: web.Application, bot: "DuckyBot") -> None:
                         data = json.dumps(asdict(event), ensure_ascii=False, default=str)
                         await resp.write(f"id: {event.id}\ndata: {data}\n\n".encode())
                     elif kind == "dm":
-                        data = json.dumps(task.result(), ensure_ascii=False)
-                        await resp.write(f"event: dm\ndata: {data}\n\n".encode())
+                        update = task.result()
+                        data = json.dumps(update, ensure_ascii=False)
+                        await resp.write(f"event: {update.get('type', 'dm')}\ndata: {data}\n\n".encode())
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         finally:
@@ -571,24 +727,22 @@ def setup_admin(app: web.Application, bot: "DuckyBot") -> None:
             "more": len(messages) == HISTORY_PAGE,
         })
 
+    def post_allowed(request: web.Request) -> bool:
+        return same_origin(request) and request.headers.get(CSRF_HEADER) == "1"
+
     async def api_send(request: web.Request) -> web.Response:
-        if not same_origin(request) or request.content_type != "application/json":
+        if not post_allowed(request):
             return error(403, "Verzoek geweigerd.")
         user_id = user_id_of(request)
         try:
-            body = await request.json()
-        except ValueError:
-            return error(400, "Geen geldige JSON.")
-        text = str(body.get("text", "") if isinstance(body, dict) else "").strip()
-        if not text:
-            return error(400, "Het bericht is leeg.")
-        if len(text) > MAX_DM:
-            return error(400, f"Een bericht mag hooguit {MAX_DM} tekens hebben.")
-        try:
+            out = await read_outgoing(request, DM_UPLOAD_LIMIT)
+            out.pings = False  # in een DM valt niemand te pingen
             user, channel = await dm_channel(bot, user_id)
             if user.bot:
                 return error(400, "Een bot kan geen DM's van Kwakkel krijgen.")
-            message = await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+            message = await deliver(channel, out)
+        except OutgoingError as exc:
+            return error(exc.status, exc.text)
         except discord.NotFound:
             return error(404, "Deze Discord-gebruiker bestaat niet (meer).")
         except discord.Forbidden:
@@ -597,7 +751,66 @@ def setup_admin(app: web.Application, bot: "DuckyBot") -> None:
             return error(502, f"Discord gaf een fout: {exc.text or exc.status}")
         bot.conversations.add_admin_message(message.id)
         bot.traffic.record("in", "beheer", "DM verstuurd via de beheerpagina", actor=client_ip(request),
-                           naar=str(user), tekst=text)
+                           naar=str(user), tekst=out.text, bijlagen=[name for name, _ in out.files])
+        return json_response({"message": serialize_message(bot, message)})
+
+    def channel_id_of(request: web.Request) -> int:
+        raw = request.match_info["channel_id"]
+        if not raw.isdigit():
+            raise web.HTTPNotFound()
+        return int(raw)
+
+    async def api_channels(_request: web.Request) -> web.Response:
+        return json_response({"categories": list_channels(bot), "message_content": bot.intents.message_content})
+
+    async def api_channel(request: web.Request) -> web.Response:
+        channel = resolve_channel(bot, channel_id_of(request))
+        if channel is None:
+            return error(404, "Dit kanaal bestaat niet of Kwakkel kan er niet in kijken.")
+        info = channel_info(channel, channel.guild.me)
+        messages: list[discord.Message] = []
+        if info["can_read"]:
+            before = request.query.get("before", "")
+            try:
+                messages = [m async for m in channel.history(
+                    limit=HISTORY_PAGE, before=discord.Object(int(before)) if before.isdigit() else None)]
+            except discord.HTTPException as exc:
+                return error(502, f"Discord gaf een fout: {exc.text or exc.status}")
+            messages.reverse()
+        parent = getattr(channel, "parent", None)
+        info["parent"] = parent.name if isinstance(channel, discord.Thread) and parent else None
+        info["upload_limit"] = channel.guild.filesize_limit
+        return json_response({
+            "channel": info,
+            "message_content": bot.intents.message_content,
+            "messages": [serialize_message(bot, m) for m in messages],
+            "more": len(messages) == HISTORY_PAGE,
+        })
+
+    async def api_channel_send(request: web.Request) -> web.Response:
+        if not post_allowed(request):
+            return error(403, "Verzoek geweigerd.")
+        channel = resolve_channel(bot, channel_id_of(request))
+        if channel is None or not isinstance(channel, SENDABLE):
+            return error(404, "Dit kanaal bestaat niet of Kwakkel kan er niet in kijken.")
+        info = channel_info(channel, channel.guild.me)
+        try:
+            out = await read_outgoing(request, channel.guild.filesize_limit)
+            if not info["can_send"]:
+                return error(403, "Kwakkel mag in dit kanaal niet schrijven.")
+            if out.files and not info["can_attach"]:
+                return error(403, "Kwakkel mag in dit kanaal geen bijlagen plaatsen.")
+            message = await deliver(channel, out)
+        except OutgoingError as exc:
+            return error(exc.status, exc.text)
+        except discord.Forbidden:
+            return error(403, "Discord weigert het bericht: Kwakkel mist rechten in dit kanaal.")
+        except discord.HTTPException as exc:
+            return error(502, f"Discord gaf een fout: {exc.text or exc.status}")
+        bot.conversations.add_admin_message(message.id)
+        bot.traffic.record("in", "beheer", "Bericht verstuurd via de beheerpagina", actor=client_ip(request),
+                           naar=f"#{channel.name}", tekst=out.text, bijlagen=[name for name, _ in out.files],
+                           pings="aan" if out.pings else None)
         return json_response({"message": serialize_message(bot, message)})
 
     async def api_members(request: web.Request) -> web.Response:
@@ -623,3 +836,6 @@ def setup_admin(app: web.Application, bot: "DuckyBot") -> None:
     r.add_get("/admin/api/conversations/{user_id}", api(api_conversation))
     r.add_post("/admin/api/conversations/{user_id}", api(api_send))
     r.add_get("/admin/api/members", api(api_members))
+    r.add_get("/admin/api/channels", api(api_channels))
+    r.add_get("/admin/api/channels/{channel_id}", api(api_channel))
+    r.add_post("/admin/api/channels/{channel_id}", api(api_channel_send))

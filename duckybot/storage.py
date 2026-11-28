@@ -187,8 +187,13 @@ class ConversationStore:
         if not from_user:
             entry["read_ts"] = max(entry.get("read_ts", 0.0), ts)  # eigen bericht = gelezen
         self._save()
-        self._publish({"user_id": str(user_id), "message_id": str(message_id) if message_id else None,
+        self._publish({"type": "dm", "user_id": str(user_id), "message_id": str(message_id) if message_id else None,
                        "from_user": from_user, "unread": self.unread_count()})
+
+    def channel_activity(self, channel_id: int) -> None:
+        """Nieuw bericht in een serverkanaal; alleen voor live bijwerken, er wordt niets opgeslagen."""
+        if self._subscribers:
+            self._publish({"type": "channel", "channel_id": str(channel_id)})
 
     def mark_read(self, user_id: int, ts: float) -> None:
         entry = self._data["users"].get(str(user_id))

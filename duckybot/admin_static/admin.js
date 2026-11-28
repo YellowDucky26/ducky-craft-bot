@@ -284,6 +284,9 @@ function connectStream() {
   source.addEventListener("dm", (msg) => {
     try { onDirectMessage(JSON.parse(msg.data)); } catch { /* kapotte regel overslaan */ }
   });
+  source.addEventListener("channel", (msg) => {
+    try { onChannelMessage(JSON.parse(msg.data)); } catch { /* kapotte regel overslaan */ }
+  });
   source.onerror = () => {
     // EventSource probeert zelf opnieuw; bij een verlopen sessie (401) stopt hij, dan kijken we of we nog ingelogd zijn.
     if (source.readyState === EventSource.CLOSED) setTimeout(async () => { await loadOverview(); connectStream(); }, 5000);
@@ -378,27 +381,41 @@ async function loadModeration() {
 }
 
 
-// --- gesprekken -------------------------------------------------------------------
+// --- gesprekken: DM's en kanalen ----------------------------------------------------
 
-const chat = { items: [], current: null, oldestId: null, sending: false, atBottom: true };
+// target = { type: "dm" | "channel", id }
+const chat = {
+  mode: "dm", items: [], categories: [], messageContent: true,
+  target: null, oldestId: null, sending: false, atBottom: true,
+  files: [], uploadLimit: 10 * 1024 * 1024, canAttach: true,
+};
+const dayFmt = new Intl.DateTimeFormat("nl-NL", { weekday: "long", day: "numeric", month: "long" });
+const KIND_LABELS = { aankondigingen: "aankondigingen", spraak: "spraakkanaal", podium: "podium", draadje: "draadje", forum: "forum" };
 
 function shortWhen(ts) {
   const d = new Date(ts * 1000);
   return d.toDateString() === new Date().toDateString() ? timeFmt.format(d).slice(0, 5) : dateTimeFmt.format(d);
 }
-const dayFmt = new Intl.DateTimeFormat("nl-NL", { weekday: "long", day: "numeric", month: "long" });
 
 function dayLabel(ts) {
   const d = new Date(ts * 1000);
-  const today = new Date();
-  const yesterday = new Date(Date.now() - 86400000);
-  if (d.toDateString() === today.toDateString()) return "Vandaag";
-  if (d.toDateString() === yesterday.toDateString()) return "Gisteren";
+  if (d.toDateString() === new Date().toDateString()) return "Vandaag";
+  if (d.toDateString() === new Date(Date.now() - 86400000).toDateString()) return "Gisteren";
   return dayFmt.format(d);
 }
 
+function sizeLabel(bytes) {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`;
+}
+
+function isCurrent(type, id) {
+  return chat.target && chat.target.type === type && chat.target.id === id;
+}
+
+// --- lijsten ---
+
 function personRow({ user_id, name, avatar, sub, unread, ts }, onOpen) {
-  const btn = h("button", { type: "button", class: "person-row", "aria-current": chat.current === user_id ? "true" : null },
+  const btn = h("button", { type: "button", class: "person-row", "aria-current": isCurrent("dm", user_id) ? "true" : null },
     h("img", { src: avatar || "/admin/static/kwakkel.svg", alt: "", width: 36, height: 36, loading: "lazy" }),
     h("span", { class: "names" },
       h("span", { class: "row-top" }, h("span", { class: "who", text: name }), ts ? h("time", { text: shortWhen(ts) }) : null),
@@ -416,13 +433,42 @@ function renderConversations() {
   $("conversations").replaceChildren(...rows.map((c) => personRow({
     user_id: c.user_id, name: c.name, avatar: c.avatar, ts: c.last_ts, unread: c.unread,
     sub: (c.last_from === "bot" ? "Kwakkel: " : "") + (c.preview || "…"),
-  }, () => openConversation(c.user_id))));
-  $("conversations-empty").hidden = chat.items.length > 0 || !!q;
+  }, () => openThread({ type: "dm", id: c.user_id }))));
+  $("conversations-empty").hidden = chat.mode !== "dm" || chat.items.length > 0 || !!q;
+}
+
+function channelRow(c, nested = false) {
+  const label = c.kind === "draadje" || c.kind === "tekst" ? null : KIND_LABELS[c.kind];
+  const openable = c.kind !== "forum";
+  const btn = h("button", {
+    type: "button", class: `channel-row${nested ? " nested" : ""}`, disabled: !openable,
+    "aria-current": isCurrent("channel", c.id) ? "true" : null,
+  },
+    h("span", { class: "hash", "aria-hidden": "true", text: c.kind === "draadje" ? "↳" : "#" }),
+    h("span", { class: "who", text: c.name }),
+    label && h("span", { class: "kind", text: label }),
+    openable && !c.can_send && h("span", { class: "kind", text: "alleen lezen" }),
+  );
+  if (openable) btn.addEventListener("click", () => openThread({ type: "channel", id: c.id }));
+  return [h("li", {}, btn), ...(c.threads || []).map((t) => channelRow(t, true))].flat();
+}
+
+function renderChannels() {
+  const q = $("chat-search").value.trim().toLowerCase();
+  const match = (c) => !q || c.name.toLowerCase().includes(q) || (c.threads || []).some(match);
+  const groups = chat.categories
+    .map((cat) => ({ ...cat, channels: cat.channels.filter(match) }))
+    .filter((cat) => cat.channels.length);
+  $("channels").replaceChildren(...(groups.length ? groups.map((cat) => h("section", { class: "channel-group" },
+    h("h3", { class: "people-head", text: cat.name }),
+    h("ul", { class: "people" }, cat.channels.flatMap((c) => channelRow(c))),
+  )) : [h("p", { class: "empty small", text: q ? "Geen kanaal met die naam." : "Kwakkel kan nog in geen enkel kanaal kijken." })]));
+  $("intent-note").hidden = chat.mode !== "channel" || chat.messageContent;
 }
 
 function setUnread(n) {
   $("count-unread").textContent = n ? n : "";
-  $("count-unread").title = n ? `${plural(n, "ongelezen gesprek", "ongelezen gesprekken")}` : "";
+  $("count-unread").title = n ? plural(n, "ongelezen gesprek", "ongelezen gesprekken") : "";
 }
 
 async function loadConversations() {
@@ -434,8 +480,40 @@ async function loadConversations() {
   } catch { /* volgende keer opnieuw */ }
 }
 
+async function loadChannels() {
+  try {
+    const data = await getJSON("/admin/api/channels");
+    chat.categories = data.categories;
+    chat.messageContent = data.message_content;
+    renderChannels();
+  } catch { /* volgende keer opnieuw */ }
+}
+
+function loadChat() {
+  loadConversations();
+  if (chat.mode === "channel") loadChannels();
+}
+
+function setMode(mode) {
+  chat.mode = mode;
+  for (const b of document.querySelectorAll(".chat-mode button")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  const dm = mode === "dm";
+  $("conversations").hidden = !dm;
+  $("members").hidden = !dm;
+  $("members-head").hidden = true;
+  $("channels").hidden = dm;
+  $("chat-search").placeholder = dm ? "Zoek een gesprek of een lid" : "Zoek een kanaal";
+  $("chat-search").value = "";
+  $("members").replaceChildren();
+  renderConversations();
+  if (dm) $("intent-note").hidden = true;
+  else loadChannels();
+}
+for (const b of document.querySelectorAll(".chat-mode button")) b.addEventListener("click", () => setMode(b.dataset.mode));
+
 let memberTimer;
 $("chat-search").addEventListener("input", () => {
+  if (chat.mode === "channel") return renderChannels();
   renderConversations();
   clearTimeout(memberTimer);
   const q = $("chat-search").value.trim();
@@ -451,16 +529,22 @@ $("chat-search").addEventListener("input", () => {
     $("members-head").hidden = fresh.length === 0;
     $("members").replaceChildren(...fresh.map((m) => personRow({
       user_id: m.user_id, name: m.name, avatar: m.avatar, sub: `@${m.username}`,
-    }, () => openConversation(m.user_id))));
+    }, () => openThread({ type: "dm", id: m.user_id }))));
   }, 250);
 });
 
-function messageItem(m) {
+// --- berichten ---
+
+function messageItem(m, showAuthor) {
   const meta = [h("time", { datetime: new Date(m.ts * 1000).toISOString(), text: timeFmt.format(new Date(m.ts * 1000)).slice(0, 5) })];
   if (!m.from_user) meta.push(h("span", { text: m.via_admin ? "door jou via beheer" : "Kwakkel" }));
   if (m.edited) meta.push(h("span", { text: "bewerkt" }));
   if (m.buttons) meta.push(h("span", { text: "met knoppen" }));
   return h("li", { class: "bubble", dataset: { from: m.from_user ? "user" : "bot", admin: String(m.via_admin), id: m.id } },
+    showAuthor && h("span", { class: "author" },
+      m.author.avatar && h("img", { src: m.author.avatar, alt: "", width: 20, height: 20, loading: "lazy" }),
+      m.author.name, m.author.bot && h("span", { class: "kind", text: "bot" })),
+    m.content_hidden && h("p", { class: "text hidden-text", text: "Tekst niet zichtbaar zonder Message Content Intent." }),
     m.text && h("p", { class: "text", text: m.text }),
     m.embeds.map((e) => h("blockquote", { class: "embed" },
       e.title && h("strong", { text: e.title }),
@@ -479,22 +563,28 @@ function messageItem(m) {
 
 function renderMessages(messages, { prepend = false } = {}) {
   const list = $("message-list");
+  const channelMode = chat.target && chat.target.type === "channel";
   const items = [];
   let lastDay = prepend ? null : list.dataset.lastDay;
+  let lastAuthor = prepend ? null : list.dataset.lastAuthor;
   for (const m of messages) {
     const day = dayLabel(m.ts);
-    if (day !== lastDay) items.push(h("li", { class: "day", text: day }));
+    if (day !== lastDay) {
+      items.push(h("li", { class: "day", text: day }));
+      lastAuthor = null;
+    }
     lastDay = day;
-    items.push(messageItem(m));
+    items.push(messageItem(m, channelMode && m.from_user && m.author.id !== lastAuthor));
+    lastAuthor = m.author.id;
   }
   if (prepend) {
-    // dubbele dagkop op de naad weghalen
     const firstDay = list.querySelector(".day");
-    if (firstDay && lastDay === firstDay.textContent) firstDay.remove();
+    if (firstDay && lastDay === firstDay.textContent) firstDay.remove(); // dubbele dagkop op de naad
     list.prepend(...items);
   } else {
     list.append(...items);
     list.dataset.lastDay = lastDay || "";
+    list.dataset.lastAuthor = lastAuthor || "";
   }
 }
 
@@ -510,45 +600,92 @@ function scrollToBottom() {
 }
 $("messages").addEventListener("scroll", () => { chat.atBottom = nearBottom(); });
 
-async function openConversation(userId, { keepScroll = false } = {}) {
+function threadUrl(target) {
+  return target.type === "dm" ? `/admin/api/conversations/${target.id}` : `/admin/api/channels/${target.id}`;
+}
+
+function showThreadHead({ avatar, title, sub, tag }) {
+  $("thread-empty").hidden = true;
+  $("thread-head").hidden = $("messages").hidden = $("composer").hidden = false;
+  $("thread-avatar").hidden = !avatar;
+  if (avatar) $("thread-avatar").src = avatar;
+  $("thread-name").textContent = title;
+  $("thread-handle").replaceChildren(h("span", {}, sub, tag && h("span", { class: "tag", text: tag })));
+}
+
+function setComposer({ canSend, canAttach, pings, note, uploadLimit }) {
+  chat.canAttach = canAttach;
+  chat.uploadLimit = uploadLimit;
+  $("composer-text").disabled = !canSend;
+  $("composer-send").disabled = !canSend;
+  $("composer-files").disabled = !canSend || !canAttach;
+  $("composer-files").closest(".attach").hidden = !canAttach;
+  $("pings-label").hidden = !pings;
+  $("composer-pings").checked = false;
+  $("composer-text").placeholder = canSend ? "Schrijf als Kwakkel…" : "Kwakkel mag hier niet schrijven";
+  chat.defaultNote = note;
+  if (!canAttach) clearFiles();
+  growComposer();
+}
+
+async function openThread(target, { keepScroll = false } = {}) {
   if (location.hash !== "#gesprekken") selectTab("gesprekken");
-  const switching = chat.current !== userId;
-  chat.current = userId;
+  if (target.type !== chat.mode) setMode(target.type);
+  const switching = !isCurrent(target.type, target.id);
+  if (switching) clearFiles();
+  chat.target = target;
   $("chat").classList.add("open");
   let data;
   try {
-    data = await getJSON(`/admin/api/conversations/${userId}`);
-  } catch (err) {
+    data = await getJSON(threadUrl(target));
+  } catch {
     $("thread-empty").hidden = false;
     $("thread-empty").textContent = "Dit gesprek ophalen mislukt. Draait de bot nog?";
     return;
   }
-  if (chat.current !== userId) return; // intussen een ander gesprek gekozen
+  if (!isCurrent(target.type, target.id)) return; // intussen iets anders gekozen
   const stick = !switching && keepScroll && !nearBottom();
-  const u = data.user;
-  $("thread-empty").hidden = true;
-  $("thread-head").hidden = $("messages").hidden = $("composer").hidden = false;
-  $("thread-avatar").src = u.avatar;
-  $("thread-name").textContent = u.name;
-  $("thread-handle").replaceChildren(h("span", {}, `@${u.username}`,
-    !u.in_server && h("span", { class: "tag", text: "niet in de server" })));
+
+  if (target.type === "dm") {
+    const u = data.user;
+    showThreadHead({ avatar: u.avatar, title: u.name, sub: `@${u.username}`, tag: u.in_server ? null : "niet in de server" });
+    setComposer({ canSend: true, canAttach: true, pings: false, uploadLimit: 10 * 1024 * 1024,
+      note: "Enter verstuurt, Shift+Enter voor een nieuwe regel. Het lid ziet het als DM van Kwakkel." });
+  } else {
+    const c = data.channel;
+    const where = c.parent ? `draadje in #${c.parent}` : (KIND_LABELS[c.kind] || "tekstkanaal");
+    showThreadHead({ avatar: null, title: `${c.kind === "draadje" ? "" : "#"}${c.name}`, sub: c.topic || where,
+      tag: c.can_send ? null : "alleen lezen" });
+    setComposer({ canSend: c.can_send, canAttach: c.can_attach, pings: true, uploadLimit: c.upload_limit,
+      note: c.can_send ? "Enter verstuurt. Iedereen in dit kanaal ziet het als bericht van Kwakkel."
+        : "Kwakkel heeft in dit kanaal geen schrijfrechten." });
+    chat.messageContent = data.message_content;
+  }
+
   const list = $("message-list");
   list.replaceChildren();
-  list.dataset.lastDay = "";
+  list.dataset.lastDay = list.dataset.lastAuthor = "";
   renderMessages(data.messages);
-  if (!data.messages.length) list.append(h("li", { class: "day", text: "Nog geen berichten. Schrijf als eerste." }));
+  if (target.type === "channel" && !data.channel.can_read) {
+    list.append(h("li", { class: "day", text: "Kwakkel mag de geschiedenis van dit kanaal niet lezen." }));
+  } else if (!data.messages.length) {
+    list.append(h("li", { class: "day", text: "Nog geen berichten. Schrijf als eerste." }));
+  }
   chat.oldestId = data.messages.length ? data.messages[0].id : null;
   $("thread-older").hidden = !data.more;
   if (!stick) scrollToBottom();
-  if (switching) $("composer-text").focus();
-  loadConversations(); // gelezen-status bijwerken
+  if (switching && !$("composer-text").disabled) $("composer-text").focus();
+  if (target.type === "dm") loadConversations(); else renderChannels(); // gelezen / geselecteerd bijwerken
 }
 
+// voor de knop "Bericht sturen" bij Accounts
+function openConversation(userId) { return openThread({ type: "dm", id: userId }); }
+
 $("thread-older").addEventListener("click", async () => {
-  if (!chat.current || !chat.oldestId) return;
+  if (!chat.target || !chat.oldestId) return;
   const box = $("messages");
   const before = box.scrollHeight;
-  const data = await getJSON(`/admin/api/conversations/${chat.current}?before=${chat.oldestId}`);
+  const data = await getJSON(`${threadUrl(chat.target)}?before=${chat.oldestId}`);
   renderMessages(data.messages, { prepend: true });
   chat.oldestId = data.messages.length ? data.messages[0].id : chat.oldestId;
   $("thread-older").hidden = !data.more;
@@ -557,19 +694,25 @@ $("thread-older").addEventListener("click", async () => {
 
 $("thread-back").addEventListener("click", () => {
   $("chat").classList.remove("open");
-  chat.current = null;
-  renderConversations();
+  chat.target = null;
+  clearFiles();
+  if (chat.mode === "dm") renderConversations(); else renderChannels();
 });
 
+// --- schrijven en bijlagen ---
+
 const composerText = $("composer-text");
+
+function note(text, isError = false) {
+  $("composer-note").textContent = text;
+  $("composer-note").classList.toggle("error", isError);
+}
+
 function growComposer() {
   composerText.style.height = "auto";
   composerText.style.height = `${Math.min(composerText.scrollHeight, 200)}px`;
   const left = 2000 - composerText.value.length;
-  $("composer-note").textContent = left < 200
-    ? `Nog ${left} tekens.`
-    : "Enter verstuurt, Shift+Enter voor een nieuwe regel. Het lid ziet het als DM van Kwakkel.";
-  $("composer-note").classList.remove("error");
+  note(left < 200 ? `Nog ${left} tekens.` : (chat.defaultNote || ""));
 }
 composerText.addEventListener("input", growComposer);
 composerText.addEventListener("keydown", (e) => {
@@ -579,47 +722,129 @@ composerText.addEventListener("keydown", (e) => {
   }
 });
 
+function renderFiles() {
+  const list = $("pending-files");
+  list.hidden = chat.files.length === 0;
+  list.replaceChildren(...chat.files.map((f, i) => {
+    const remove = h("button", { type: "button", class: "remove", "aria-label": `${f.file.name} weghalen`, text: "×" });
+    remove.addEventListener("click", () => {
+      URL.revokeObjectURL(f.preview || "");
+      chat.files.splice(i, 1);
+      renderFiles();
+    });
+    return h("li", {},
+      f.preview ? h("img", { src: f.preview, alt: "" }) : h("span", { class: "file-icon", "aria-hidden": "true", text: "📎" }),
+      h("span", { class: "file-name", text: f.file.name }),
+      h("span", { class: "file-size", text: sizeLabel(f.file.size) }),
+      remove);
+  }));
+}
+
+function clearFiles() {
+  for (const f of chat.files) if (f.preview) URL.revokeObjectURL(f.preview);
+  chat.files = [];
+  renderFiles();
+}
+
+function addFiles(fileList) {
+  if (!chat.target || composerText.disabled) return;
+  if (!chat.canAttach) return note("Kwakkel mag hier geen bijlagen plaatsen.", true);
+  for (const file of fileList) {
+    if (chat.files.length >= 10) { note("Hooguit 10 bijlagen per bericht.", true); break; }
+    const total = chat.files.reduce((sum, f) => sum + f.file.size, 0) + file.size;
+    if (total > chat.uploadLimit) {
+      note(`${file.name} past er niet meer bij: samen hooguit ${sizeLabel(chat.uploadLimit)}.`, true);
+      continue;
+    }
+    chat.files.push({ file, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null });
+  }
+  renderFiles();
+}
+
+$("composer-files").addEventListener("change", (e) => {
+  addFiles(e.target.files);
+  e.target.value = ""; // hetzelfde bestand opnieuw kunnen kiezen
+});
+composerText.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) {
+    e.preventDefault();
+    addFiles(files);
+  }
+});
+
+// slepen en neerzetten op het gesprek
+let dragDepth = 0;
+const threadBox = $("thread");
+threadBox.addEventListener("dragenter", (e) => {
+  if (!chat.target || !e.dataTransfer?.types.includes("Files")) return;
+  e.preventDefault();
+  dragDepth += 1;
+  $("drop-hint").hidden = false;
+});
+threadBox.addEventListener("dragover", (e) => { if (chat.target) e.preventDefault(); });
+threadBox.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) $("drop-hint").hidden = true;
+});
+threadBox.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  $("drop-hint").hidden = true;
+  if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+});
+
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = composerText.value.trim();
-  if (!text || chat.sending || !chat.current) return;
+  if ((!text && !chat.files.length) || chat.sending || !chat.target) return;
   chat.sending = true;
   $("composer-send").disabled = true;
+  note(chat.files.length ? "Bezig met uploaden…" : "Versturen…");
+  const form = new FormData();
+  form.append("text", text);
+  if ($("composer-pings").checked) form.append("pings", "1");
+  for (const f of chat.files) form.append("files", f.file, f.file.name);
   try {
-    const resp = await fetch(`/admin/api/conversations/${chat.current}`, {
-      method: "POST", credentials: "same-origin",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ text }),
+    const resp = await fetch(threadUrl(chat.target), {
+      method: "POST", credentials: "same-origin", body: form,
+      headers: { Accept: "application/json", "X-Kwakkel": "1" },
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.error || `Versturen mislukt (${resp.status}).`);
     composerText.value = "";
+    clearFiles();
     growComposer();
-    const list = $("message-list");
-    if (!list.querySelector(`[data-id="${data.message.id}"]`)) renderMessages([data.message]);
+    if (!$("message-list").querySelector(`[data-id="${data.message.id}"]`)) renderMessages([data.message]);
     scrollToBottom();
   } catch (err) {
-    $("composer-note").textContent = err.message;
-    $("composer-note").classList.add("error");
+    note(err.message, true);
   } finally {
     chat.sending = false;
-    $("composer-send").disabled = false;
+    $("composer-send").disabled = composerText.disabled;
     composerText.focus();
   }
 });
 
+// --- live ---
+
 function onDirectMessage(update) {
   setUnread(update.unread);
-  loadConversations();
-  if (update.user_id === chat.current && !$("panel-gesprekken").hidden) {
-    openConversation(chat.current, { keepScroll: true });
-  }
+  if (!$("panel-gesprekken").hidden) loadConversations();
+  if (isCurrent("dm", update.user_id) && !$("panel-gesprekken").hidden) openThread(chat.target, { keepScroll: true });
+}
+
+let channelRefresh;
+function onChannelMessage(update) {
+  if (!isCurrent("channel", update.channel_id) || $("panel-gesprekken").hidden) return;
+  clearTimeout(channelRefresh); // drukke kanalen: hooguit één keer per halve seconde
+  channelRefresh = setTimeout(() => openThread(chat.target, { keepScroll: true }), 500);
 }
 
 // --- tabs -------------------------------------------------------------------------
 
 const TABS = ["verkeer", "gesprekken", "accounts", "moderatie"];
-const loaders = { gesprekken: loadConversations, accounts: loadAccounts, moderatie: loadModeration };
+const loaders = { gesprekken: loadChat, accounts: loadAccounts, moderatie: loadModeration };
 
 function selectTab(name, focus = false) {
   if (!TABS.includes(name)) name = "verkeer";

@@ -216,8 +216,11 @@ def fake_message(id_, author_id, text="", minutes=0, embeds=(), attachments=()):
         created_at=NOW - timedelta(minutes=minutes), edited_at=None,
         embeds=[SimpleNamespace(title=t, description=d, url=None) for t, d in embeds],
         attachments=[SimpleNamespace(filename=f, url=f"https://cdn.discordapp.com/{f}", content_type=ct) for f, ct in attachments],
-        stickers=[], components=[],
+        stickers=[], components=[], guild=None,
     )
+
+
+H = {"X-Kwakkel": "1"}
 
 
 class FakeDM:
@@ -233,11 +236,11 @@ class FakeDM:
         for message in ordered[:limit]:
             yield message
 
-    async def send(self, text, allowed_mentions=None):
+    async def send(self, text=None, files=(), allowed_mentions=None):
         if self.fail:
             raise self.fail
-        self.sent.append((text, allowed_mentions))
-        message = fake_message(1000 + len(self.sent), 1, text)
+        self.sent.append((text, allowed_mentions, [(f.filename, f.fp.read()) for f in files]))
+        message = fake_message(1000 + len(self.sent), 1, text or "")
         self.messages.append(message)
         return message
 
@@ -297,24 +300,26 @@ async def test_conversation_read_and_send(tmp_path, aiohttp_client):
     older = await (await client.get("/admin/api/conversations/500?before=12")).json()
     assert [m["id"] for m in older["messages"]] == ["10", "11"]
 
-    sent = await client.post("/admin/api/conversations/500", json={"text": "  Komt goed!  "})
+    assert (await client.post("/admin/api/conversations/500", json={"text": "hoi"})).status == 403  # zonder header
+    sent = await client.post("/admin/api/conversations/500", json={"text": "  Komt goed!  ", "pings": True}, headers=H)
     assert sent.status == 200
     message = (await sent.json())["message"]
     assert message["text"] == "Komt goed!" and message["via_admin"] is True and not message["from_user"]
-    text, mentions = bot.dm.sent[0]
-    assert text == "Komt goed!" and mentions.everyone is False  # nooit iemand pingen
+    text, mentions, files = bot.dm.sent[0]
+    assert text == "Komt goed!" and mentions.everyone is False and mentions.users is False  # in een DM nooit pingen
+    assert files == []
     assert bot.traffic.recent(source="beheer")[0].summary == "DM verstuurd via de beheerpagina"
 
 
 async def test_send_errors(tmp_path, aiohttp_client):
     client = await aiohttp_client(create_app(ChatBot(tmp_path)))
     await login(client)
-    assert (await client.post("/admin/api/conversations/500", json={"text": "   "})).status == 400
-    assert (await client.post("/admin/api/conversations/500", json={"text": "x" * 2001})).status == 400
-    assert (await client.post("/admin/api/conversations/500", data="text=hoi")).status == 403  # geen JSON: geweigerd
+    assert (await client.post("/admin/api/conversations/500", json={"text": "   "}, headers=H)).status == 400
+    assert (await client.post("/admin/api/conversations/500", json={"text": "x" * 2001}, headers=H)).status == 400
+    assert (await client.post("/admin/api/conversations/500", data="text=hoi", headers=H)).status == 415
     assert (await client.post("/admin/api/conversations/500", json={"text": "hoi"},
-                              headers={"Origin": "https://evil.example"})).status == 403
-    closed = await client.post("/admin/api/conversations/600", json={"text": "hoi"})
+                              headers={**H, "Origin": "https://evil.example"})).status == 403
+    closed = await client.post("/admin/api/conversations/600", json={"text": "hoi"}, headers=H)
     assert closed.status == 409 and "DM's" in (await closed.json())["error"]
     assert (await client.get("/admin/api/conversations/999")).status == 404
     assert (await client.get("/admin/api/conversations/abc")).status == 404
@@ -323,7 +328,7 @@ async def test_send_errors(tmp_path, aiohttp_client):
 async def test_conversations_need_login(tmp_path, aiohttp_client):
     client = await aiohttp_client(create_app(ChatBot(tmp_path)))
     assert (await client.get("/admin/api/conversations")).status == 401
-    assert (await client.post("/admin/api/conversations/500", json={"text": "hoi"})).status == 401
+    assert (await client.post("/admin/api/conversations/500", json={"text": "hoi"}, headers=H)).status == 401
     assert (await client.get("/admin/api/members?q=k")).status == 401
 
 
@@ -352,7 +357,7 @@ async def test_dm_updates_reach_the_stream(tmp_path, aiohttp_client):
     while not lines or not lines[-1].startswith(b"data: "):
         lines.append(await asyncio.wait_for(resp.content.readline(), 2))
     assert b"event: dm\n" in lines
-    assert json.loads(lines[-1][6:]) == {"user_id": "500", "message_id": "13", "from_user": True, "unread": 1}
+    assert json.loads(lines[-1][6:]) == {"type": "dm", "user_id": "500", "message_id": "13", "from_user": True, "unread": 1}
     resp.close()
 
 
@@ -405,3 +410,180 @@ def test_bot_notes_dms_both_ways(tmp_path):
     other_bot.channel = SimpleNamespace(recipient=None)
     bot.note_dm(other_bot)
     assert bot.conversations.get(9) is None
+
+
+# --- bijlagen en kanalen ------------------------------------------------------------------
+
+import aiohttp  # noqa: E402
+
+
+def upload_form(text="", files=(), pings=False):
+    form = aiohttp.FormData()
+    form.add_field("text", text)
+    if pings:
+        form.add_field("pings", "1")
+    for name, data, ctype in files:
+        form.add_field("files", data, filename=name, content_type=ctype)
+    return form
+
+
+async def test_dm_with_attachments(tmp_path, aiohttp_client):
+    bot = ChatBot(tmp_path)
+    client = await aiohttp_client(create_app(bot))
+    await login(client)
+    resp = await client.post("/admin/api/conversations/500", headers=H, data=upload_form(
+        "Kijk hier", [("../../plaatje.png", b"\x89PNG", "image/png"), ("notitie.txt", b"hoi", "text/plain")]))
+    assert resp.status == 200
+    text, _, files = bot.dm.sent[0]
+    assert text == "Kijk hier"
+    assert files == [("plaatje.png", b"\x89PNG"), ("notitie.txt", b"hoi")]  # geen pad in de bestandsnaam
+
+    only_file = await client.post("/admin/api/conversations/500", headers=H, data=upload_form("", [("a.png", b"x", "image/png")]))
+    assert only_file.status == 200 and bot.dm.sent[1][0] is None  # alleen een bijlage mag ook
+
+    # groter dan client_max_size van de webserver (256 kB), maar binnen de Discord-limiet
+    big = await client.post("/admin/api/conversations/500", headers=H,
+                            data=upload_form("", [("foto.jpg", b"x" * (5 * 1024 * 1024), "image/jpeg")]))
+    assert big.status == 200 and len(bot.dm.sent[2][2][0][1]) == 5 * 1024 * 1024
+
+    too_big = await client.post("/admin/api/conversations/500", headers=H,
+                                data=upload_form("", [("groot.bin", b"x" * (10 * 1024 * 1024 + 1), "application/octet-stream")]))
+    assert too_big.status == 413 and "10 MB" in (await too_big.json())["error"]
+    too_many = await client.post("/admin/api/conversations/500", headers=H,
+                                 data=upload_form("", [(f"{i}.png", b"x", "image/png") for i in range(11)]))
+    assert too_many.status == 400
+    assert len(bot.dm.sent) == 3
+
+
+class Perms(SimpleNamespace):
+    view_channel = True
+    read_message_history = True
+    send_messages = True
+    send_messages_in_threads = True
+    attach_files = True
+    mention_everyone = False
+
+
+class FakeText(discord.TextChannel):
+    """Echte subklasse, zodat isinstance-controles net zo werken als met Discord."""
+
+    def __new__(cls, **kwargs):
+        obj = object.__new__(cls)
+        for key, value in kwargs.items():
+            setattr(obj, key, value)
+        return obj
+
+    def __init__(self, **kwargs):
+        pass
+
+    def permissions_for(self, _member):
+        return self.perms
+
+    def is_news(self):
+        return False
+
+    async def history(self, limit, before=None):
+        for message in reversed(self.messages[-limit:]):
+            yield message
+
+    async def send(self, text=None, files=(), allowed_mentions=None):
+        self.sent.append((text, allowed_mentions, [f.filename for f in files]))
+        return fake_message(2000 + len(self.sent), 1, text or "")
+
+
+class FakeForum(discord.ForumChannel):
+    def __new__(cls, **kwargs):
+        obj = object.__new__(cls)
+        for key, value in kwargs.items():
+            setattr(obj, key, value)
+        return obj
+
+    def __init__(self, **kwargs):
+        pass
+
+    def permissions_for(self, _member):
+        return Perms()
+
+
+class ChannelBot(ChatBot):
+    def __init__(self, tmp_path, message_content=False):
+        super().__init__(tmp_path)
+        self.intents = SimpleNamespace(message_content=message_content)
+        me = SimpleNamespace(id=1)
+        member_msg = fake_message(30, 500, "")  # zonder intent: geen inhoud
+        member_msg.guild = object()
+        mine = fake_message(31, 1, "Welkom!")
+        mine.guild = object()
+        self.general = FakeText(id=100, name="algemeen", topic="Kletsen", perms=Perms(), messages=[member_msg, mine], sent=[])
+        self.rules = FakeText(id=101, name="regels", topic="", perms=Perms(send_messages=False, attach_files=False),
+                              messages=[], sent=[])
+        self.secret = FakeText(id=102, name="geheim", topic="", perms=Perms(view_channel=False), messages=[], sent=[])
+        self.forum = FakeForum(id=103, name="ideeen")
+        channels = {c.id: c for c in (self.general, self.rules, self.secret, self.forum)}
+        self.guild = SimpleNamespace(
+            me=me, threads=[], filesize_limit=25 * 1024 * 1024, members=[], get_member=lambda i: None,
+            by_category=lambda: [(SimpleNamespace(id=9, name="Chat"), [self.general, self.rules, self.secret, self.forum])],
+            get_channel_or_thread=channels.get,
+        )
+        for c in channels.values():
+            c.guild = self.guild
+
+
+async def test_channel_list_and_read(tmp_path, aiohttp_client):
+    bot = ChannelBot(tmp_path)
+    client = await aiohttp_client(create_app(bot))
+    await login(client)
+
+    data = await (await client.get("/admin/api/channels")).json()
+    assert data["message_content"] is False
+    [cat] = data["categories"]
+    assert cat["name"] == "Chat"
+    # niet zichtbaar kanaal en forum zonder draadjes vallen weg
+    assert [(c["name"], c["can_send"]) for c in cat["channels"]] == [("algemeen", True), ("regels", False)]
+
+    thread = await (await client.get("/admin/api/channels/100")).json()
+    assert thread["channel"]["topic"] == "Kletsen" and thread["channel"]["upload_limit"] == 25 * 1024 * 1024
+    member, mine = thread["messages"]
+    assert member["content_hidden"] is True and member["author"]["id"] == "500"
+    assert mine["content_hidden"] is False and mine["text"] == "Welkom!"
+
+    assert (await client.get("/admin/api/channels/102")).status == 404  # bot kan er niet in kijken
+    assert (await client.get("/admin/api/channels/999")).status == 404
+
+    with_intent = ChannelBot(tmp_path, message_content=True)
+    client2 = await aiohttp_client(create_app(with_intent))
+    await login(client2)
+    thread = await (await client2.get("/admin/api/channels/100")).json()
+    assert thread["messages"][0]["content_hidden"] is False
+
+
+async def test_channel_send(tmp_path, aiohttp_client):
+    bot = ChannelBot(tmp_path)
+    client = await aiohttp_client(create_app(bot))
+    await login(client)
+
+    resp = await client.post("/admin/api/channels/100", headers=H,
+                             data=upload_form("@everyone feest!", [("taart.jpg", b"jpg", "image/jpeg")], pings=True))
+    assert resp.status == 200 and (await resp.json())["message"]["via_admin"] is True
+    text, mentions, files = bot.general.sent[0]
+    assert text == "@everyone feest!" and mentions.everyone is True and files == ["taart.jpg"]
+
+    await client.post("/admin/api/channels/100", headers=H, json={"text": "stil"})
+    assert bot.general.sent[1][1].everyone is False  # pings staan standaard uit
+
+    denied = await client.post("/admin/api/channels/101", headers=H, json={"text": "hoi"})
+    assert denied.status == 403 and "niet schrijven" in (await denied.json())["error"]
+    assert (await client.post("/admin/api/channels/102", headers=H, json={"text": "hoi"})).status == 404
+    assert (await client.post("/admin/api/channels/100", json={"text": "hoi"})).status == 403  # zonder header
+
+    events = bot.traffic.recent(source="beheer")
+    assert events[0].summary == "Bericht verstuurd via de beheerpagina"
+    assert events[1].detail["naar"] == "#algemeen" and events[1].detail["bijlagen"] == ["taart.jpg"]
+
+
+def test_channel_activity_only_with_listeners(tmp_path):
+    store = ConversationStore(str(tmp_path))
+    store.channel_activity(5)  # geen luisteraars: niets te doen
+    queue = store.subscribe()
+    store.channel_activity(5)
+    assert queue.get_nowait() == {"type": "channel", "channel_id": "5"}

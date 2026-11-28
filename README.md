@@ -210,14 +210,31 @@ Zet `ADMIN_PASSWORD` (minstens 12 tekens, bv. `openssl rand -base64 18`) en open
   formulieren, DM's, pings, webhooks) en alles wat hij verstuurt (berichten,
   DM's, antwoorden, aanroepen naar Jellyseerr, Jellyfin en de AI), live en
   doorzoekbaar. Waarschuwingen en fouten van de bot staan er ook tussen.
-- **Gesprekken**: de DM's tussen leden en Kwakkel. Je leest ze live mee, ook
-  de meldingen en AI-antwoorden die de bot zelf stuurde, en je antwoordt als
-  Kwakkel: het lid krijgt gewoon een DM van de bot. Via de zoekbalk of de knop
-  *Bericht sturen* bij Accounts begin je een nieuw gesprek met een lid.
-  Berichten die jij via de pagina stuurt, krijgen een gele rand.
+- **Gesprekken**, met twee lijsten:
+  - **DM's**: de privégesprekken tussen leden en Kwakkel. Je leest ze live
+    mee, ook de meldingen en AI-antwoorden die de bot zelf stuurde, en je
+    antwoordt als Kwakkel: het lid krijgt gewoon een DM van de bot. Via de
+    zoekbalk of de knop *Bericht sturen* bij Accounts begin je een nieuw
+    gesprek met een lid.
+  - **Kanalen**: elk kanaal en open draadje waar Kwakkel kan kijken, per
+    categorie. Je leest de laatste berichten en schrijft als Kwakkel. Kanalen
+    waar hij niet mag schrijven staan erbij als *alleen lezen*. Vermeldingen
+    (`@iemand`, `@everyone`) pingen alleen als je *@vermeldingen laten pingen*
+    aanvinkt.
+
+  Bij beide kun je afbeeldingen en andere bestanden meesturen: met de
+  `＋`-knop, door ze op het gesprek te slepen of door een afbeelding te plakken
+  (Ctrl+V). Tot 10 bijlagen per bericht; samen hooguit 10 MB, in een geboostte
+  server meer. Berichten die jij via de pagina stuurt, krijgen een gele rand.
 - **Accounts**: welke Discord-leden aan welk Jellyseerr-account gekoppeld zijn,
   wie er vertrokken is, en welke Jellyseerr-accounts nog geen koppeling hebben.
 - **Moderatie**: alle cases.
+
+Om in kanalen ook de tekst van leden te lezen, heeft de bot de **Message
+Content Intent** nodig: zet `MESSAGE_CONTENT_INTENT=true` in `bot.env` én de
+intent aan in het Developer Portal (*Bot → Privileged Gateway Intents*), anders
+start de bot niet. Zonder de intent zie je in kanalen alleen berichten van
+Kwakkel en berichten waarin hij genoemd wordt; DM's zijn altijd leesbaar.
 
 De berichten zelf haalt de pagina steeds uit Discord; in `conversations.json`
 staat alleen met wie de bot gesprekken heeft. Gesprekken van vóór deze versie
@@ -258,18 +275,19 @@ naam van de admin aangevraagd.
 2. Kies **Bot** → **Reset Token** en kopieer het token (`DISCORD_TOKEN`).
    Zet op dezelfde pagina onder *Privileged Gateway Intents* de
    **Server Members Intent** aan. Zonder die intent start de bot niet.
-   Gebruik je AI-chatkanalen (`AI_CHANNEL_IDS`), zet dan ook de
-   **Message Content Intent** aan.
+   Gebruik je AI-chatkanalen (`AI_CHANNEL_IDS`) of `MESSAGE_CONTENT_INTENT=true`,
+   zet dan ook de **Message Content Intent** aan.
 3. Kies **OAuth2 → URL Generator**: scopes `bot` en `applications.commands`,
    met deze rechten: *View Channels*, *Send Messages*, *Embed Links*,
    *Create Instant Invite*, en *Manage Roles* als je `MEMBER_ROLE_ID` gebruikt.
    Voor moderatie: *Moderate Members*, *Kick Members*, *Ban Members*,
    *Manage Messages*, *Manage Channels*, *Read Message History* en *Add Reactions*.
+   Om via de beheerpagina bijlagen te sturen: *Attach Files*.
    Geef ook *View Audit Log* als je bij een vertrek wilt zien of iemand
    gekickt of verbannen is.
    Je kunt ook deze link gebruiken, met je eigen client-ID (alle rechten
    hierboven behalve *View Audit Log*):
-   `https://discord.com/oauth2/authorize?client_id=JOUW_ID&scope=bot+applications.commands&permissions=1099780156503`
+   `https://discord.com/oauth2/authorize?client_id=JOUW_ID&scope=bot+applications.commands&permissions=1099780189271`
 
    Draait de bot al? Dan hoef je hem niet opnieuw uit te nodigen: geef de rol
    van de bot de extra rechten in de serverinstellingen.

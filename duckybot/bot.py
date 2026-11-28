@@ -176,6 +176,8 @@ class DuckyBot(commands.Bot):
     async def on_message(self, message: discord.Message) -> None:
         if message.guild is None:
             self.note_dm(message)
+        elif message.guild.id == self.config.guild_id:
+            self.conversations.channel_activity(message.channel.id)
         if self.user and not message.author.bot:
             dm = message.guild is None
             pinged = self.user in message.mentions or bool(

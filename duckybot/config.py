@@ -112,6 +112,8 @@ class Config:
 
     # Beheerpagina op /admin; leeg = uit.
     admin_password: str = ""
+    # De tekst van alle berichten lezen (AI-kanalen, kanalen meelezen op de beheerpagina).
+    message_content_intent: bool = False
 
     web_port: int = 8688
     webhook_secret: str = ""
@@ -131,8 +133,8 @@ class Config:
 
     @property
     def needs_message_content(self) -> bool:
-        """In AI-kanalen leest de bot elk bericht; daarvoor is de Message Content Intent nodig."""
-        return self.ai_enabled and bool(self.ai_channel_ids)
+        """Nodig om de tekst van alle berichten te lezen: in AI-kanalen, of als het expliciet aan staat."""
+        return self.message_content_intent or (self.ai_enabled and bool(self.ai_channel_ids))
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -178,6 +180,7 @@ class Config:
             ai_timeout=_int("AI_TIMEOUT", 90),
             ai_rate_limit=_int("AI_RATE_LIMIT", 6),
             admin_password=_str("ADMIN_PASSWORD"),
+            message_content_intent=_bool("MESSAGE_CONTENT_INTENT"),
             web_port=_int("WEB_PORT", 8688),
             webhook_secret=_str("WEBHOOK_SECRET"),
             data_dir=_str("DATA_DIR", "/data"),

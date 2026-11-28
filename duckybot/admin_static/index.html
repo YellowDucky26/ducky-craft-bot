@@ -78,8 +78,14 @@
     <section role="tabpanel" id="panel-gesprekken" aria-labelledby="tab-gesprekken" hidden>
       <div class="chat" id="chat">
         <aside class="chat-list" aria-label="Gesprekken">
-          <label class="visually-hidden" for="chat-search">Zoek een gesprek of lid</label>
+          <div class="segmented chat-mode" role="group" aria-label="Soort gesprek">
+            <button type="button" data-mode="dm" aria-pressed="true">DM's</button>
+            <button type="button" data-mode="channel" aria-pressed="false">Kanalen</button>
+          </div>
+          <label class="visually-hidden" for="chat-search">Zoeken</label>
           <input type="search" id="chat-search" placeholder="Zoek een gesprek of een lid" autocomplete="off">
+          <p class="intent-note" id="intent-note" hidden>De Message Content Intent staat uit. In kanalen zie je daardoor alleen berichten van Kwakkel en berichten waarin hij genoemd wordt. Zet <code>MESSAGE_CONTENT_INTENT=true</code> in <code>bot.env</code> en de intent aan in het Developer Portal om alles te lezen.</p>
+          <div id="channels" hidden></div>
           <ul class="people" id="conversations"></ul>
           <h3 class="people-head" id="members-head" hidden>Nieuw gesprek beginnen</h3>
           <ul class="people" id="members"></ul>
@@ -87,7 +93,7 @@
         </aside>
 
         <section class="thread" id="thread" aria-label="Gesprek">
-          <p class="empty" id="thread-empty">Kies een gesprek om de DM's met Kwakkel te lezen en te beantwoorden.</p>
+          <p class="empty" id="thread-empty">Kies een gesprek of kanaal om mee te lezen en als Kwakkel te schrijven.</p>
           <header class="thread-head" id="thread-head" hidden>
             <button type="button" class="quiet back" id="thread-back">Terug</button>
             <img id="thread-avatar" src="/admin/static/kwakkel.svg" alt="" width="40" height="40">
@@ -101,11 +107,20 @@
             <ol id="message-list"></ol>
           </div>
           <form class="composer" id="composer" hidden>
+            <ul class="pending-files" id="pending-files" aria-label="Bijlagen" hidden></ul>
+            <label class="attach" title="Afbeelding of bestand toevoegen">
+              <input type="file" id="composer-files" multiple>
+              <span aria-hidden="true">＋</span><span class="visually-hidden">Bijlage toevoegen</span>
+            </label>
             <label class="visually-hidden" for="composer-text">Bericht als Kwakkel</label>
             <textarea id="composer-text" rows="1" maxlength="2000" placeholder="Schrijf als Kwakkel…"></textarea>
             <button type="submit" class="primary" id="composer-send">Versturen</button>
-            <p class="composer-note" id="composer-note">Enter verstuurt, Shift+Enter voor een nieuwe regel. Het lid ziet het als DM van Kwakkel.</p>
+            <div class="composer-foot">
+              <label class="pings" id="pings-label" hidden><input type="checkbox" id="composer-pings"> @vermeldingen laten pingen</label>
+              <p class="composer-note" id="composer-note"></p>
+            </div>
           </form>
+          <div class="drop-hint" id="drop-hint" hidden>Laat los om toe te voegen</div>
         </section>
       </div>
     </section>
