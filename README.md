@@ -39,6 +39,14 @@ Hij koppelt Discord aan Jellyseerr en Jellyfin:
 - **Doorsturen**: stuurt iemand de bot een DM of pingt iemand de bot in een
   kanaal, dan krijgt `FORWARD_USER_ID` dat bericht als DM, met bijlagen en
   een knop naar het originele bericht.
+- **Moderatie**: `/warn`, `/timeout`, `/kick`, `/ban`, `/purge` en
+  `/slowmode`, met genummerde cases, een modlog en automatisch een time-out
+  na een aantal waarschuwingen.
+- **Chatten met een lokale AI** (optioneel): koppel Ollama, LM Studio,
+  llama.cpp of vLLM en leden kunnen met Kwakkel praten via DM, een ping, een
+  reply, `/ask` of in vaste chatkanalen.
+- **Beheerpagina** op `/admin`: wat er draait, welke accounts gekoppeld zijn,
+  de moderatie-cases en live al het verkeer dat de bot in- en uitgaat.
 
 Zusterproject van
 [proxmox-discord-relay](https://github.com/YellowDucky26/proxmox-discord-relay) en
@@ -65,9 +73,25 @@ Zusterproject van
 | `/embed file: [channel] [ping] [edit]` | admin | Bericht met embeds uit een JSON-bestand plaatsen, of met `edit` (berichtlink) een eerder bericht van de bot bijwerken. |
 | `/stats` | admin | Bibliotheek, accounts, aanvragen deze maand, wie het meest aanvraagt en kijkt. |
 | `/inactive` | admin | Jellyfin-accounts die al `INACTIVE_DAYS` dagen niets hebben gekeken. |
+| `/ask question:` | iedereen | Vraag iets aan de lokale AI (als die is ingesteld). |
+| `/chat-reset` | iedereen | Laat Kwakkel het gesprek in dit kanaal vergeten. |
+| `/warn member: reason:` | moderator | Waarschuwing met DM aan het lid. Na `WARN_TIMEOUT_AFTER` waarschuwingen volgt automatisch een time-out. |
+| `/warnings member:` | moderator | Alle cases van een lid. |
+| `/unwarn case:` | moderator | Een waarschuwing intrekken. |
+| `/timeout member: duration: [reason]` | moderator | Time-out, bv. `10m`, `2u`, `1d` (hooguit 28 dagen). |
+| `/untimeout member:` | moderator | Time-out opheffen. |
+| `/kick member: [reason]` | moderator | Lid uit de server zetten; het lid krijgt eerst een DM met de reden. |
+| `/ban user: [reason] [delete_days]` | moderator | Bannen, ook op gebruikers-ID; eventueel met de berichten van de laatste dagen. |
+| `/unban user_id: [reason]` | moderator | Ban opheffen. |
+| `/purge amount: [member]` | moderator | De laatste 1-100 berichten in dit kanaal verwijderen, eventueel alleen van één lid. |
+| `/slowmode seconds:` | moderator | Slowmode in dit kanaal (0 = uit). |
 
 **Admin** is iedereen met het recht *Server beheren* of een rol uit
-`ADMIN_ROLE_IDS`. `/link`, `/unlink`, `/announce`, `/embed`, `/stats` en `/inactive` zijn standaard alleen
+`ADMIN_ROLE_IDS`. **Moderator** is een admin, iemand met een rol uit
+`MOD_ROLE_IDS`, of iemand met het bijbehorende Discord-recht (*Leden
+time-outen*, *Leden kicken*, *Leden bannen*, *Berichten beheren*, *Kanalen
+beheren*). De moderatiecommando's zijn standaard alleen zichtbaar voor wie dat
+Discord-recht heeft. `/link`, `/unlink`, `/announce`, `/embed`, `/stats` en `/inactive` zijn standaard alleen
 zichtbaar voor *Server beheren*. Dat kun je per rol aanpassen onder
 Serverinstellingen → Integraties → bot.
 
@@ -123,6 +147,84 @@ een bot altijd de tekst van DM's en van berichten waarin de bot zelf genoemd
 wordt. Pingt iemand de **rol** van de bot in plaats van de bot, dan kan de
 tekst leeg blijven; dat staat dan als *(geen tekst zichtbaar)* in de DM.
 
+### Moderatie
+
+Elke actie krijgt een casenummer en komt in het modlog (`MOD_LOG_CHANNEL_ID`,
+standaard het adminkanaal) en op de beheerpagina. Het lid krijgt een DM met de
+reden; bij een kick of ban vóórdat het lid de server uit gaat. De bot weigert
+leden met een even hoge of hogere rol dan de moderator, de eigenaar en zichzelf.
+De rol van de bot moet in de rollenlijst **boven** de leden staan die hij moet
+kunnen modereren.
+
+Met `WARN_TIMEOUT_AFTER=3` krijgt een lid bij de 3e, 6e, 9e ... waarschuwing
+automatisch een time-out van `WARN_TIMEOUT_MINUTES` minuten. Met
+`WARN_TIMEOUT_AFTER=0` staat dat uit.
+
+Woordfilters en spamfilters zitten niet in de bot. Daarvoor is Discords eigen
+*AutoMod* (Serverinstellingen → AutoMod) beter: die werkt ook als de bot offline is.
+
+### Chatten met een lokale AI
+
+Kwakkel kan praten via elke server met een OpenAI-compatibele API:
+
+| Server | `AI_URL` |
+|---|---|
+| [Ollama](https://ollama.com) | `http://<host>:11434` |
+| LM Studio | `http://<host>:1234/v1` |
+| llama.cpp (`llama-server`) | `http://<host>:8080/v1` |
+| vLLM, LocalAI | `http://<host>:8000/v1` |
+
+Zet `AI_MODEL` op de naam van het model (bij Ollama bv. `llama3.1:8b` of
+`qwen3:14b`; `ollama list` toont ze). Een URL zonder pad krijgt vanzelf `/v1`
+erachter. Op de beheerpagina zie je of de AI bereikbaar is en of het model bestaat.
+
+De bot antwoordt op:
+
+- DM's (uit te zetten met `AI_DM=false`);
+- berichten waarin de bot gepingd wordt, en replies op berichten van de bot;
+- `/ask`;
+- elk bericht in de kanalen uit `AI_CHANNEL_IDS` (en hun draadjes). Daarvoor
+  moet de **Message Content Intent** aan staan in het Developer Portal
+  (*Bot → Privileged Gateway Intents*); zonder `AI_CHANNEL_IDS` is die niet nodig.
+
+De bot onthoudt per kanaal de laatste `AI_HISTORY` berichten, tot een herstart
+of `/chat-reset`. Hij noemt de spreker bij naam, zodat de AI groepsgesprekken
+kan volgen. Per lid zijn er `AI_RATE_LIMIT` berichten per minuut toegestaan;
+daarboven reageert de bot met ⏳. Met `AI_ROLE_IDS` mag alleen wie een van die
+rollen heeft chatten. Antwoorden van de AI pingen nooit iemand, ook geen
+`@everyone`. De persoonlijkheid stel je in met `AI_SYSTEM_PROMPT`. Denkstappen
+van redeneermodellen (`<think>...</think>`) worden weggelaten.
+
+Staat zowel de AI als `FORWARD_USER_ID` aan, dan worden berichten waarop de AI
+antwoordt niet doorgestuurd. Die gesprekken zie je in het verkeer op de beheerpagina.
+
+### Beheerpagina
+
+Zet `ADMIN_PASSWORD` (minstens 12 tekens, bv. `openssl rand -base64 18`) en open
+`http://<bot-host>:8688/admin`. Je ziet er:
+
+- **Wat er draait**: Discord, Jellyseerr, Jellyfin, de lokale AI, de webhooks,
+  moderatie, doorsturen en de geplande berichten, elk met een live controle.
+  Klik op een onderdeel voor de details.
+- **Verkeer**: alles wat de bot binnenkrijgt (slash-commando's, knoppen,
+  formulieren, DM's, pings, webhooks) en alles wat hij verstuurt (berichten,
+  DM's, antwoorden, aanroepen naar Jellyseerr, Jellyfin en de AI), live en
+  doorzoekbaar. Waarschuwingen en fouten van de bot staan er ook tussen.
+- **Accounts**: welke Discord-leden aan welk Jellyseerr-account gekoppeld zijn,
+  wie er vertrokken is, en welke Jellyseerr-accounts nog geen koppeling hebben.
+- **Moderatie**: alle cases.
+
+Het verkeer staat ook in `activity.jsonl` in de datamap (tot 5 MB, daarna
+`activity.1.jsonl`). Let op: daarin staan ook de teksten van DM's en
+chatberichten aan de bot. Tokens, API-sleutels en wachtwoorden worden niet
+gelogd.
+
+Na 5 mislukte inlogpogingen wordt een IP-adres 10 minuten geblokkeerd. Een
+sessie blijft een week geldig; een nieuw `ADMIN_PASSWORD` logt iedereen uit.
+De pagina draait op dezelfde poort als de webhooks. Zet hem niet open naar
+internet. Wil je er van buitenaf bij, gebruik dan een VPN (WireGuard,
+Tailscale) of een reverse proxy met HTTPS en extra authenticatie.
+
 ### Hoe weet de bot wie wie is?
 
 Een aanvraag moet in Jellyseerr op de juiste naam komen. De bot zoekt de
@@ -146,13 +248,21 @@ naam van de admin aangevraagd.
 2. Kies **Bot** → **Reset Token** en kopieer het token (`DISCORD_TOKEN`).
    Zet op dezelfde pagina onder *Privileged Gateway Intents* de
    **Server Members Intent** aan. Zonder die intent start de bot niet.
+   Gebruik je AI-chatkanalen (`AI_CHANNEL_IDS`), zet dan ook de
+   **Message Content Intent** aan.
 3. Kies **OAuth2 → URL Generator**: scopes `bot` en `applications.commands`,
    met deze rechten: *View Channels*, *Send Messages*, *Embed Links*,
    *Create Instant Invite*, en *Manage Roles* als je `MEMBER_ROLE_ID` gebruikt.
+   Voor moderatie: *Moderate Members*, *Kick Members*, *Ban Members*,
+   *Manage Messages*, *Manage Channels*, *Read Message History* en *Add Reactions*.
    Geef ook *View Audit Log* als je bij een vertrek wilt zien of iemand
    gekickt of verbannen is.
-   Je kunt ook deze link gebruiken, met je eigen client-ID:
-   `https://discord.com/oauth2/authorize?client_id=JOUW_ID&scope=bot+applications.commands&permissions=268454913`
+   Je kunt ook deze link gebruiken, met je eigen client-ID (alle rechten
+   hierboven behalve *View Audit Log*):
+   `https://discord.com/oauth2/authorize?client_id=JOUW_ID&scope=bot+applications.commands&permissions=1099780156503`
+
+   Draait de bot al? Dan hoef je hem niet opnieuw uit te nodigen: geef de rol
+   van de bot de extra rechten in de serverinstellingen.
 4. Zet in Discord de ontwikkelaarsmodus aan (Instellingen → Geavanceerd). Daarna
    kun je met rechtsklik → *ID kopiëren* de server-, kanaal- en rol-ID's
    ophalen.
@@ -312,8 +422,8 @@ curl -X POST http://<bot-host>:8688/notify \
 bot verbonden is. Handig voor monitoring; de Docker-image gebruikt het ook als
 healthcheck.
 
-Zet poort 8688 **niet** open naar internet: alleen Jellyseerr en je eigen
-diensten hoeven erbij.
+Zet poort 8688 **niet** open naar internet: alleen Jellyseerr, je eigen
+diensten en jijzelf (voor de beheerpagina) hoeven erbij.
 
 ## Ontwikkelen
 

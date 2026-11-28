@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Kwakkel beheer</title>
+  <link rel="icon" href="/admin/static/kwakkel.svg">
+  <link rel="stylesheet" href="/admin/static/admin.css">
+  <script src="/admin/static/admin.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="identity">
+      <img id="bot-avatar" src="/admin/static/kwakkel.svg" alt="" width="56" height="56">
+      <div>
+        <h1 id="bot-name">Kwakkel</h1>
+        <ul class="vitals" id="vitals" aria-live="polite">
+          <li><span class="state-dot" data-state="wacht"></span>Status ophalen</li>
+        </ul>
+      </div>
+    </div>
+    <form method="post" action="/admin/logout">
+      <button type="submit" class="quiet">Uitloggen</button>
+    </form>
+  </header>
+
+  <section class="integrations" aria-labelledby="integrations-title">
+    <div class="section-head">
+      <h2 id="integrations-title">Wat er draait</h2>
+      <button type="button" class="quiet" id="recheck">Opnieuw controleren</button>
+    </div>
+    <div class="integration-list" id="integrations"></div>
+  </section>
+
+  <nav class="tabs" role="tablist" aria-label="Onderdelen">
+    <button role="tab" id="tab-verkeer" aria-controls="panel-verkeer" aria-selected="true">Verkeer</button>
+    <button role="tab" id="tab-accounts" aria-controls="panel-accounts" aria-selected="false">Accounts <span class="count" id="count-accounts"></span></button>
+    <button role="tab" id="tab-moderatie" aria-controls="panel-moderatie" aria-selected="false">Moderatie <span class="count" id="count-cases"></span></button>
+  </nav>
+
+  <main>
+    <section role="tabpanel" id="panel-verkeer" aria-labelledby="tab-verkeer">
+      <div class="toolbar">
+        <div class="segmented" role="group" aria-label="Richting">
+          <button type="button" data-filter="" aria-pressed="true">Alles</button>
+          <button type="button" data-filter="in" aria-pressed="false">Binnenkomend</button>
+          <button type="button" data-filter="out" aria-pressed="false">Uitgaand</button>
+          <button type="button" data-filter="fout" aria-pressed="false">Fouten</button>
+        </div>
+        <label class="visually-hidden" for="source">Bron</label>
+        <select id="source">
+          <option value="">Alle bronnen</option>
+          <option value="discord">Discord</option>
+          <option value="jellyseerr">Jellyseerr</option>
+          <option value="jellyfin">Jellyfin</option>
+          <option value="ai">Lokale AI</option>
+          <option value="webhook">Webhooks</option>
+          <option value="beheer">Beheerpagina</option>
+          <option value="bot">Bot zelf</option>
+        </select>
+        <label class="visually-hidden" for="search">Zoeken</label>
+        <input type="search" id="search" placeholder="Zoek op naam, kanaal of tekst">
+        <button type="button" class="live" id="live" aria-pressed="true">Live</button>
+      </div>
+
+      <div class="stream-head" aria-hidden="true">
+        <span class="lane-in">Naar Kwakkel</span>
+        <span class="lane-out">Van Kwakkel</span>
+      </div>
+      <button type="button" class="pending" id="pending" hidden></button>
+      <ol class="stream" id="stream" aria-label="Verkeer, nieuwste bovenaan"></ol>
+      <p class="empty" id="stream-empty" hidden></p>
+      <div class="more"><button type="button" class="quiet" id="older" hidden>Oudere laden</button></div>
+    </section>
+
+    <section role="tabpanel" id="panel-accounts" aria-labelledby="tab-accounts" hidden>
+      <div class="toolbar">
+        <label class="visually-hidden" for="account-search">Zoek een account</label>
+        <input type="search" id="account-search" placeholder="Zoek op Discord- of Jellyseerr-naam">
+      </div>
+      <div class="table-wrap">
+        <table class="accounts">
+          <thead>
+            <tr><th scope="col">Discord-lid</th><th scope="col">Jellyseerr-account</th><th scope="col">In de server sinds</th><th scope="col">Waarschuwingen</th></tr>
+          </thead>
+          <tbody id="accounts"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="accounts-empty" hidden>Nog niemand gekoppeld. Koppel een lid met <code>/link</code> of maak een account met <code>/invite jellyfin</code>.</p>
+      <h3 class="subhead">Jellyseerr-accounts zonder Discord-koppeling</h3>
+      <ul class="unlinked" id="unlinked"></ul>
+    </section>
+
+    <section role="tabpanel" id="panel-moderatie" aria-labelledby="tab-moderatie" hidden>
+      <p class="tally" id="mod-tally"></p>
+      <div class="table-wrap">
+        <table class="cases">
+          <thead>
+            <tr><th scope="col">Case</th><th scope="col">Actie</th><th scope="col">Lid</th><th scope="col">Reden</th><th scope="col">Door</th><th scope="col">Wanneer</th></tr>
+          </thead>
+          <tbody id="cases"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="cases-empty" hidden>Nog geen moderatie. Met <code>/warn</code>, <code>/timeout</code>, <code>/kick</code> en <code>/ban</code> verschijnen cases hier.</p>
+    </section>
+  </main>
+</body>
+</html>

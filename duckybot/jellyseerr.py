@@ -98,6 +98,10 @@ class Jellyseerr:
                 raise JellyseerrError(resp.status, str(message))
             return data
 
+    async def status(self) -> dict[str, Any]:
+        """Versie en status van Jellyseerr; voor de beheerpagina."""
+        return await self._call("GET", "/status") or {}
+
     # --- media -----------------------------------------------------------
 
     async def search(self, query: str) -> list[dict[str, Any]]:

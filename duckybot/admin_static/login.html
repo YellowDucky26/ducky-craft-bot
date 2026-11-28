@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Kwakkel beheer</title>
+  <link rel="icon" href="/admin/static/kwakkel.svg">
+  <link rel="stylesheet" href="/admin/static/admin.css">
+  <script src="/admin/static/login.js" defer></script>
+</head>
+<body class="login">
+  <main class="login-box">
+    <img src="/admin/static/kwakkel.svg" alt="" width="72" height="72">
+    <h1>Kwakkel</h1>
+    <p class="lede">Beheer van de Ducky-Craft-bot.</p>
+    <form method="post" action="/admin/login">
+      <label for="password">Wachtwoord</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+      <p class="form-error" id="error" role="alert" hidden></p>
+      <button type="submit" class="primary">Inloggen</button>
+    </form>
+    <p class="hint">Het wachtwoord is <code>ADMIN_PASSWORD</code> in <code>bot.env</code>.</p>
+  </main>
+</body>
+</html>

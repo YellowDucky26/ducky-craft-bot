@@ -9,6 +9,7 @@ import discord
 import pytest
 from aiohttp import web
 
+from duckybot.activity import ActivityLog
 from duckybot.bot import presence_text
 from duckybot.cogs.accounts import Accounts, find_inactive, leave_embed, membership_length, top
 from duckybot.cogs.invites import Invites
@@ -75,6 +76,7 @@ class FakeBot:
     def __init__(self, config):
         self.config = config
         self.links = LinkStore(config.data_dir)
+        self.traffic = ActivityLog(None)
         self.sent: list[tuple[int, dict]] = []
         self.dms: list[tuple[int, dict]] = []
         self.cog = None

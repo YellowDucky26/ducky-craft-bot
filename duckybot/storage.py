@@ -81,3 +81,68 @@ class StateStore:
     def set(self, key: str, value: Any) -> None:
         self._state[key] = value
         write_json(self._path, self._state)
+
+
+class ModerationStore:
+    """Moderatie-cases (waarschuwingen, time-outs, kicks, bans) in moderation.json."""
+
+    def __init__(self, data_dir: str):
+        self._path = Path(data_dir) / "moderation.json"
+        self._data: dict[str, Any] = {"next_case": 1, "cases": []}
+        if self._path.exists():
+            self._data = json.loads(self._path.read_text(encoding="utf-8"))
+
+    def add(
+        self,
+        action: str,
+        *,
+        user_id: int,
+        user_name: str,
+        moderator_id: int,
+        moderator_name: str,
+        reason: str,
+        ts: str,
+        minutes: int | None = None,
+    ) -> dict[str, Any]:
+        case = {
+            "id": self._data["next_case"],
+            "action": action,
+            "user_id": user_id,
+            "user_name": user_name,
+            "moderator_id": moderator_id,
+            "moderator_name": moderator_name,
+            "reason": reason,
+            "ts": ts,
+        }
+        if minutes is not None:
+            case["minutes"] = minutes
+        self._data["next_case"] += 1
+        self._data["cases"].append(case)
+        write_json(self._path, self._data)
+        return case
+
+    def get(self, case_id: int) -> dict[str, Any] | None:
+        return next((c for c in self._data["cases"] if c["id"] == case_id), None)
+
+    def remove(self, case_id: int) -> dict[str, Any] | None:
+        case = self.get(case_id)
+        if case:
+            self._data["cases"].remove(case)
+            write_json(self._path, self._data)
+        return case
+
+    def for_user(self, user_id: int, action: str | None = None) -> list[dict[str, Any]]:
+        return [
+            c for c in self._data["cases"]
+            if c["user_id"] == user_id and (action is None or c["action"] == action)
+        ]
+
+    def recent(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Nieuwste eerst."""
+        return list(reversed(self._data["cases"][-limit:]))
+
+    def counts(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for case in self._data["cases"]:
+            out[case["action"]] = out.get(case["action"], 0) + 1
+        return out

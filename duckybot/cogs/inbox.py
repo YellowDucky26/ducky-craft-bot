@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands
 
 from ..bot import COLOR_BRAND, COLOR_INFO, BOT_NAME, DuckyBot
+from .chat import chat_trigger
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +62,8 @@ class Inbox(commands.Cog):
         reason = forward_reason(message, me)
         if reason is None:
             return
+        if getattr(self.bot, "ai", None) is not None and chat_trigger(message, me, self.bot.config):
+            return  # daar antwoordt de AI op; het gesprek staat in het verkeerslog op de beheerpagina
 
         files: list[discord.File] = []
         total = 0

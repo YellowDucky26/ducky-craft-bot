@@ -51,6 +51,10 @@ class Jellyfin:
                 return await resp.json()
             return None
 
+    async def system_info(self) -> dict[str, Any]:
+        """Servernaam en versie; voor de beheerpagina."""
+        return await self._call("GET", "/System/Info") or {}
+
     async def user_exists(self, name: str) -> bool:
         users = await self._call("GET", "/Users")
         return any(u.get("Name", "").casefold() == name.casefold() for u in users or [])

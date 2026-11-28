@@ -1,5 +1,6 @@
 """De Discord-client met gedeelde helpers voor alle cogs."""
 import logging
+import time
 from typing import Any
 
 import aiohttp
@@ -7,10 +8,13 @@ import discord
 from discord.ext import commands, tasks
 
 from . import __version__
+from .activity import ActivityLog, ActivityLogHandler
+from .ai import LocalAI
 from .config import Config
+from .instrument import describe_interaction, http_trace, instrument_discord
 from .jellyfin import Jellyfin
 from .jellyseerr import Jellyseerr
-from .storage import LinkStore, StateStore
+from .storage import LinkStore, ModerationStore, StateStore
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +26,8 @@ EXTENSIONS = (
     "duckybot.cogs.accounts",
     "duckybot.cogs.inbox",
     "duckybot.cogs.embeds",
+    "duckybot.cogs.moderation",
+    "duckybot.cogs.chat",
 )
 
 BOT_NAME = "Kwakkel"
@@ -53,15 +59,23 @@ class DuckyBot(commands.Bot):
         # Server Members Intent (privileged, aan te zetten in het Developer Portal): voor on_member_remove.
         intents = discord.Intents.default()
         intents.members = True
+        # Alleen nodig als de bot in AI-kanalen elk bericht moet lezen; ook aan te zetten in het Developer Portal.
+        intents.message_content = config.needs_message_content
         super().__init__(command_prefix=commands.when_mentioned, intents=intents)
         self.config = config
+        self.started_at = time.time()
         self.links = LinkStore(config.data_dir)
         self.state = StateStore(config.data_dir)
+        self.moderation = ModerationStore(config.data_dir)
+        self.traffic = ActivityLog(config.data_dir)
         self.http_session: aiohttp.ClientSession | None = None
         self.seerr: Jellyseerr
         self.jellyfin: Jellyfin | None = None
+        self.ai: LocalAI | None = None
         self._web_runner = None
         self._presence_text: str | None = None
+        self.synced_commands = 0
+        self.online_count: int | None = None
 
     @property
     def guild_object(self) -> discord.Object:
@@ -74,10 +88,19 @@ class DuckyBot(commands.Bot):
         if self.user and self.links.remove(self.user.id):
             log.warning("Koppeling van de bot zelf (%s) verwijderd; koppel het juiste lid opnieuw met /link", self.user.id)
 
-        self.http_session = aiohttp.ClientSession()
-        self.seerr = Jellyseerr(self.http_session, self.config.jellyseerr_url, self.config.jellyseerr_api_key)
-        if self.config.jellyfin_enabled:
-            self.jellyfin = Jellyfin(self.http_session, self.config.jellyfin_url, self.config.jellyfin_api_key)
+        cfg = self.config
+        logging.getLogger().addHandler(ActivityLogHandler(self.traffic))
+        instrument_discord(self, self.traffic)
+        sources = {cfg.jellyseerr_url: "jellyseerr", cfg.jellyfin_url: "jellyfin", cfg.ai_url: "ai"}
+        self.http_session = aiohttp.ClientSession(trace_configs=[http_trace(self.traffic, lambda: sources)])
+        self.seerr = Jellyseerr(self.http_session, cfg.jellyseerr_url, cfg.jellyseerr_api_key)
+        if cfg.jellyfin_enabled:
+            self.jellyfin = Jellyfin(self.http_session, cfg.jellyfin_url, cfg.jellyfin_api_key)
+        if cfg.ai_enabled:
+            self.ai = LocalAI(
+                self.http_session, cfg.ai_url, cfg.ai_model,
+                api_key=cfg.ai_api_key, timeout=cfg.ai_timeout, max_tokens=cfg.ai_max_tokens,
+            )
 
         self.tree.on_error = self.on_app_command_error
         for ext in EXTENSIONS:
@@ -86,7 +109,9 @@ class DuckyBot(commands.Bot):
         # Alleen voor de eigen server registreren: dan zijn commando's direct beschikbaar.
         self.tree.copy_global_to(guild=self.guild_object)
         synced = await self.tree.sync(guild=self.guild_object)
+        self.synced_commands = len(synced)
         log.info("%d slash-commando's gesynchroniseerd", len(synced))
+        self.traffic.record("intern", "bot", f"Gestart, versie {__version__}", status="info")
 
         self._web_runner = await start_web_server(self)
 
@@ -100,6 +125,7 @@ class DuckyBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Ingelogd als %s (%s), versie %s", self.user, self.user.id if self.user else "?", __version__)
+        self.traffic.record("in", "discord", "Verbonden met Discord", actor=str(self.user))
         if not self.update_presence.is_running():
             self.update_presence.start()
 
@@ -116,10 +142,48 @@ class DuckyBot(commands.Bot):
             log.warning("Aantal online leden ophalen mislukt: %s", exc)
             return
         online = guild.approximate_presence_count or 0
+        self.online_count = online
         name = presence_text(online)
         if name != self._presence_text:
             await self.change_presence(activity=discord.CustomActivity(name=name))
             self._presence_text = name
+
+    # --- verkeerslog: binnenkomend -------------------------------------------
+
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        described = describe_interaction(interaction)
+        if described is None:
+            return
+        summary, detail = described
+        where = f"#{interaction.channel}" if interaction.guild and interaction.channel else "DM"
+        self.traffic.record("in", "discord", summary, actor=f"{interaction.user} in {where}", **detail)
+
+    async def on_message(self, message: discord.Message) -> None:
+        if self.user and not message.author.bot:
+            dm = message.guild is None
+            pinged = self.user in message.mentions or bool(
+                message.guild and message.guild.self_role and message.guild.self_role in message.role_mentions
+            )
+            in_ai_channel = self.config.ai_enabled and (
+                message.channel.id in self.config.ai_channel_ids
+                or getattr(message.channel, "parent_id", None) in self.config.ai_channel_ids
+            )
+            if dm or pinged or in_ai_channel:
+                kind = "DM ontvangen" if dm else ("Ping ontvangen" if pinged else "Bericht in AI-kanaal")
+                where = "" if dm else f" in #{getattr(message.channel, 'name', '?')}"
+                self.traffic.record(
+                    "in", "discord", kind, actor=f"{message.author}{where}",
+                    tekst=message.content, bijlagen=[a.filename for a in message.attachments],
+                )
+        await self.process_commands(message)
+
+    async def on_member_join(self, member: discord.Member) -> None:
+        if member.guild.id == self.config.guild_id:
+            self.traffic.record("in", "discord", "Nieuw lid", actor=str(member), id=str(member.id))
+
+    async def on_member_remove(self, member: discord.Member) -> None:
+        if member.guild.id == self.config.guild_id:
+            self.traffic.record("in", "discord", "Lid vertrokken", actor=str(member), id=str(member.id))
 
     async def on_app_command_error(
         self, interaction: discord.Interaction, error: discord.app_commands.AppCommandError

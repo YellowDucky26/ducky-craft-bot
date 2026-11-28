@@ -29,6 +29,31 @@ def _url(name: str, default: str = "") -> str:
     return _str(name, default).rstrip("/")
 
 
+def _bool(name: str, default: bool = False) -> bool:
+    value = _str(name).lower()
+    if not value:
+        return default
+    return value in ("1", "true", "yes", "ja", "on", "aan")
+
+
+def ai_base_url(url: str) -> str:
+    """OpenAI-compatibele basis-URL. Zonder pad (bv. Ollama op :11434) komt er /v1 achter."""
+    url = url.rstrip("/")
+    if url and url.count("/") == 2:  # alleen schema://host[:poort]
+        url += "/v1"
+    return url
+
+
+DEFAULT_SYSTEM_PROMPT = (
+    "Je bent Kwakkel, de vrolijke eend en Discord-bot van de Ducky-Craft-server. "
+    "Ducky-Craft is een vriendengroep met een Jellyfin-mediaserver en een Minecraft-server. "
+    "Je antwoordt kort, behulpzaam en met af en toe een knipoog, in de taal waarin je wordt aangesproken "
+    "(meestal Nederlands). Gebruik Discord-markdown waar dat helpt. "
+    "Films of series aanvragen doen leden met /request, problemen melden met /issue. "
+    "Verzin geen feiten over de server die je niet weet."
+)
+
+
 @dataclass(frozen=True)
 class Config:
     discord_token: str
@@ -66,6 +91,28 @@ class Config:
     # DM's aan de bot en pings van de bot worden als DM naar deze gebruiker doorgestuurd; 0 = uit.
     forward_user_id: int = 0
 
+    # Moderatie: moderators mogen waarschuwen, time-outs geven, kicken en bannen.
+    mod_role_ids: frozenset[int] = field(default_factory=frozenset)
+    mod_log_channel_id: int = 0      # standaard het adminkanaal
+    warn_timeout_after: int = 3      # na zoveel waarschuwingen automatisch een time-out; 0 = uit
+    warn_timeout_minutes: int = 60
+
+    # Lokale AI via een OpenAI-compatibele API (Ollama, LM Studio, llama.cpp, vLLM, LocalAI).
+    ai_url: str = ""
+    ai_model: str = ""
+    ai_api_key: str = ""
+    ai_system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    ai_channel_ids: frozenset[int] = field(default_factory=frozenset)  # hier reageert de bot op elk bericht
+    ai_role_ids: frozenset[int] = field(default_factory=frozenset)     # leeg = iedereen mag chatten
+    ai_dm: bool = True
+    ai_history: int = 12             # berichten context per kanaal
+    ai_max_tokens: int = 800
+    ai_timeout: int = 90             # seconden
+    ai_rate_limit: int = 6           # berichten per gebruiker per minuut; 0 = onbeperkt
+
+    # Beheerpagina op /admin; leeg = uit.
+    admin_password: str = ""
+
     web_port: int = 8688
     webhook_secret: str = ""
     data_dir: str = "/data"
@@ -77,6 +124,15 @@ class Config:
     @property
     def jellyfin_enabled(self) -> bool:
         return bool(self.jellyfin_url and self.jellyfin_api_key)
+
+    @property
+    def ai_enabled(self) -> bool:
+        return bool(self.ai_url and self.ai_model)
+
+    @property
+    def needs_message_content(self) -> bool:
+        """In AI-kanalen leest de bot elk bericht; daarvoor is de Message Content Intent nodig."""
+        return self.ai_enabled and bool(self.ai_channel_ids)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -106,6 +162,22 @@ class Config:
             digest_channel_id=_int("DIGEST_CHANNEL_ID"),
             inactive_days=_int("INACTIVE_DAYS", 60),
             forward_user_id=_int("FORWARD_USER_ID"),
+            mod_role_ids=_ids("MOD_ROLE_IDS"),
+            mod_log_channel_id=_int("MOD_LOG_CHANNEL_ID"),
+            warn_timeout_after=_int("WARN_TIMEOUT_AFTER", 3),
+            warn_timeout_minutes=_int("WARN_TIMEOUT_MINUTES", 60),
+            ai_url=ai_base_url(_str("AI_URL")),
+            ai_model=_str("AI_MODEL"),
+            ai_api_key=_str("AI_API_KEY"),
+            ai_system_prompt=_str("AI_SYSTEM_PROMPT") or DEFAULT_SYSTEM_PROMPT,
+            ai_channel_ids=_ids("AI_CHANNEL_IDS"),
+            ai_role_ids=_ids("AI_ROLE_IDS"),
+            ai_dm=_bool("AI_DM", True),
+            ai_history=_int("AI_HISTORY", 12),
+            ai_max_tokens=_int("AI_MAX_TOKENS", 800),
+            ai_timeout=_int("AI_TIMEOUT", 90),
+            ai_rate_limit=_int("AI_RATE_LIMIT", 6),
+            admin_password=_str("ADMIN_PASSWORD"),
             web_port=_int("WEB_PORT", 8688),
             webhook_secret=_str("WEBHOOK_SECRET"),
             data_dir=_str("DATA_DIR", "/data"),
@@ -134,6 +206,12 @@ class Config:
             ZoneInfo(cfg.timezone)
         except (ZoneInfoNotFoundError, ValueError):
             problems.append(f"TZ is geen bekende tijdzone: '{cfg.timezone}'")
+        if cfg.ai_url and not cfg.ai_model:
+            problems.append("AI_URL is ingesteld maar AI_MODEL niet (bv. AI_MODEL=llama3.1:8b)")
+        if not 0 < cfg.warn_timeout_minutes <= 28 * 24 * 60:
+            problems.append("WARN_TIMEOUT_MINUTES moet tussen 1 en 40320 (28 dagen) liggen")
+        if cfg.admin_password and len(cfg.admin_password) < 12:
+            problems.append("ADMIN_PASSWORD moet minstens 12 tekens hebben")
         if problems:
             raise SystemExit("Ongeldige configuratie: " + "; ".join(problems))
         return cfg
