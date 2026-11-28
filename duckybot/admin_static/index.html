@@ -35,6 +35,7 @@
 
   <nav class="tabs" role="tablist" aria-label="Onderdelen">
     <button role="tab" id="tab-verkeer" aria-controls="panel-verkeer" aria-selected="true">Verkeer</button>
+    <button role="tab" id="tab-gesprekken" aria-controls="panel-gesprekken" aria-selected="false">Gesprekken <span class="count unread" id="count-unread"></span></button>
     <button role="tab" id="tab-accounts" aria-controls="panel-accounts" aria-selected="false">Accounts <span class="count" id="count-accounts"></span></button>
     <button role="tab" id="tab-moderatie" aria-controls="panel-moderatie" aria-selected="false">Moderatie <span class="count" id="count-cases"></span></button>
   </nav>
@@ -74,6 +75,41 @@
       <div class="more"><button type="button" class="quiet" id="older" hidden>Oudere laden</button></div>
     </section>
 
+    <section role="tabpanel" id="panel-gesprekken" aria-labelledby="tab-gesprekken" hidden>
+      <div class="chat" id="chat">
+        <aside class="chat-list" aria-label="Gesprekken">
+          <label class="visually-hidden" for="chat-search">Zoek een gesprek of lid</label>
+          <input type="search" id="chat-search" placeholder="Zoek een gesprek of een lid" autocomplete="off">
+          <ul class="people" id="conversations"></ul>
+          <h3 class="people-head" id="members-head" hidden>Nieuw gesprek beginnen</h3>
+          <ul class="people" id="members"></ul>
+          <p class="empty small" id="conversations-empty" hidden>Nog geen DM-gesprekken. Zoek hierboven een lid om Kwakkel iets te laten sturen.</p>
+        </aside>
+
+        <section class="thread" id="thread" aria-label="Gesprek">
+          <p class="empty" id="thread-empty">Kies een gesprek om de DM's met Kwakkel te lezen en te beantwoorden.</p>
+          <header class="thread-head" id="thread-head" hidden>
+            <button type="button" class="quiet back" id="thread-back">Terug</button>
+            <img id="thread-avatar" src="/admin/static/kwakkel.svg" alt="" width="40" height="40">
+            <div class="names">
+              <h3 id="thread-name"></h3>
+              <span class="handle" id="thread-handle"></span>
+            </div>
+          </header>
+          <div class="messages" id="messages" hidden>
+            <div class="more"><button type="button" class="quiet" id="thread-older" hidden>Oudere berichten laden</button></div>
+            <ol id="message-list"></ol>
+          </div>
+          <form class="composer" id="composer" hidden>
+            <label class="visually-hidden" for="composer-text">Bericht als Kwakkel</label>
+            <textarea id="composer-text" rows="1" maxlength="2000" placeholder="Schrijf als Kwakkel…"></textarea>
+            <button type="submit" class="primary" id="composer-send">Versturen</button>
+            <p class="composer-note" id="composer-note">Enter verstuurt, Shift+Enter voor een nieuwe regel. Het lid ziet het als DM van Kwakkel.</p>
+          </form>
+        </section>
+      </div>
+    </section>
+
     <section role="tabpanel" id="panel-accounts" aria-labelledby="tab-accounts" hidden>
       <div class="toolbar">
         <label class="visually-hidden" for="account-search">Zoek een account</label>
@@ -82,7 +118,7 @@
       <div class="table-wrap">
         <table class="accounts">
           <thead>
-            <tr><th scope="col">Discord-lid</th><th scope="col">Jellyseerr-account</th><th scope="col">In de server sinds</th><th scope="col">Waarschuwingen</th></tr>
+            <tr><th scope="col">Discord-lid</th><th scope="col">Jellyseerr-account</th><th scope="col">In de server sinds</th><th scope="col">Waarschuwingen</th><th scope="col"><span class="visually-hidden">Acties</span></th></tr>
           </thead>
           <tbody id="accounts"></tbody>
         </table>

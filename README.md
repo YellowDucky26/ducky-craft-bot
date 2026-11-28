@@ -210,9 +210,19 @@ Zet `ADMIN_PASSWORD` (minstens 12 tekens, bv. `openssl rand -base64 18`) en open
   formulieren, DM's, pings, webhooks) en alles wat hij verstuurt (berichten,
   DM's, antwoorden, aanroepen naar Jellyseerr, Jellyfin en de AI), live en
   doorzoekbaar. Waarschuwingen en fouten van de bot staan er ook tussen.
+- **Gesprekken**: de DM's tussen leden en Kwakkel. Je leest ze live mee, ook
+  de meldingen en AI-antwoorden die de bot zelf stuurde, en je antwoordt als
+  Kwakkel: het lid krijgt gewoon een DM van de bot. Via de zoekbalk of de knop
+  *Bericht sturen* bij Accounts begin je een nieuw gesprek met een lid.
+  Berichten die jij via de pagina stuurt, krijgen een gele rand.
 - **Accounts**: welke Discord-leden aan welk Jellyseerr-account gekoppeld zijn,
   wie er vertrokken is, en welke Jellyseerr-accounts nog geen koppeling hebben.
 - **Moderatie**: alle cases.
+
+De berichten zelf haalt de pagina steeds uit Discord; in `conversations.json`
+staat alleen met wie de bot gesprekken heeft. Gesprekken van vóór deze versie
+verschijnen pas in de lijst als er een nieuw bericht bij komt. Een lid met DM's
+dicht voor de server kan niets van Kwakkel ontvangen; dat meldt de pagina.
 
 Het verkeer staat ook in `activity.jsonl` in de datamap (tot 5 MB, daarna
 `activity.1.jsonl`). Let op: daarin staan ook de teksten van DM's en

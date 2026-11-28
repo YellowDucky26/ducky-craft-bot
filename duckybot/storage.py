@@ -1,4 +1,5 @@
 """Opslag als JSON in de datamap: koppelingen (links.json) en bijgehouden status (state.json)."""
+import asyncio
 import json
 import os
 import tempfile
@@ -146,3 +147,84 @@ class ModerationStore:
         for case in self._data["cases"]:
             out[case["action"]] = out.get(case["action"], 0) + 1
         return out
+
+
+class ConversationStore:
+    """Met wie de bot DM-gesprekken heeft, voor de beheerpagina (conversations.json).
+
+    De berichten zelf staan in Discord en worden daar opgehaald; hier staat alleen de
+    lijst: naam, laatste bericht, wanneer gelezen, en welke berichten via de beheerpagina
+    zijn verstuurd. Discord kan een bot niet zelf vertellen met wie hij DM's heeft.
+    """
+
+    MAX_ADMIN_IDS = 2000
+
+    def __init__(self, data_dir: str | None):
+        self._path = Path(data_dir) / "conversations.json" if data_dir else None
+        self._data: dict[str, Any] = {"users": {}, "admin_message_ids": []}
+        if self._path and self._path.exists():
+            self._data.update(json.loads(self._path.read_text(encoding="utf-8")))
+        self._admin_ids = set(self._data["admin_message_ids"])
+        self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+
+    def _save(self) -> None:
+        if self._path:
+            write_json(self._path, self._data)
+
+    def _publish(self, update: dict[str, Any]) -> None:
+        for queue in list(self._subscribers):
+            try:
+                queue.put_nowait(update)
+            except asyncio.QueueFull:
+                pass
+
+    def note(self, user_id: int, *, name: str, avatar: str | None, ts: float, preview: str, from_user: bool,
+             message_id: int | None = None) -> None:
+        """Een nieuw bericht in het DM-gesprek met ``user_id`` (van de gebruiker of van de bot)."""
+        entry = self._data["users"].setdefault(str(user_id), {"read_ts": 0.0})
+        entry.update(name=name, avatar=avatar, last_ts=ts, preview=preview[:200],
+                     last_from="user" if from_user else "bot")
+        if not from_user:
+            entry["read_ts"] = max(entry.get("read_ts", 0.0), ts)  # eigen bericht = gelezen
+        self._save()
+        self._publish({"user_id": str(user_id), "message_id": str(message_id) if message_id else None,
+                       "from_user": from_user, "unread": self.unread_count()})
+
+    def mark_read(self, user_id: int, ts: float) -> None:
+        entry = self._data["users"].get(str(user_id))
+        if entry and ts > entry.get("read_ts", 0.0):
+            entry["read_ts"] = ts
+            self._save()
+
+    def add_admin_message(self, message_id: int) -> None:
+        ids = self._data["admin_message_ids"]
+        ids.append(message_id)
+        del ids[:-self.MAX_ADMIN_IDS]
+        self._admin_ids = set(ids)
+        self._save()
+
+    def sent_by_admin(self, message_id: int) -> bool:
+        return message_id in self._admin_ids
+
+    def get(self, user_id: int) -> dict[str, Any] | None:
+        return self._data["users"].get(str(user_id))
+
+    def all(self) -> list[dict[str, Any]]:
+        """Nieuwste gesprek eerst."""
+        rows = [
+            {"user_id": uid, **entry, "unread": entry.get("last_from") == "user"
+             and entry.get("last_ts", 0) > entry.get("read_ts", 0)}
+            for uid, entry in self._data["users"].items()
+        ]
+        return sorted(rows, key=lambda r: r.get("last_ts", 0), reverse=True)
+
+    def unread_count(self) -> int:
+        return sum(1 for row in self.all() if row["unread"])
+
+    def subscribe(self) -> "asyncio.Queue[dict[str, Any]]":
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
+        self._subscribers.add(queue)
+        return queue
+
+    def unsubscribe(self, queue: "asyncio.Queue[dict[str, Any]]") -> None:
+        self._subscribers.discard(queue)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
+import discord
 from aiohttp import web
 
 from . import __version__
@@ -41,6 +42,9 @@ CSP = (
     "style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
     "form-action 'self'"
 )
+MAX_DM = 2000            # Discord-limiet voor één bericht
+HISTORY_PAGE = 50
+MEMBER_RESULTS = 20
 STATIC_TYPES = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".html": "text/html"}
 
 
@@ -310,6 +314,56 @@ def moderation(bot: "DuckyBot") -> dict[str, Any]:
     return {"cases": bot.moderation.recent(200), "counts": bot.moderation.counts()}
 
 
+# --- gesprekken --------------------------------------------------------------------
+
+def serialize_message(bot: "DuckyBot", message: discord.Message) -> dict[str, Any]:
+    me = bot.user.id if bot.user else 0
+    return {
+        "id": str(message.id),
+        "ts": message.created_at.timestamp(),
+        "edited": message.edited_at is not None,
+        "from_user": message.author.id != me,
+        "text": message.content,
+        "embeds": [
+            {"title": e.title or "", "description": (e.description or "")[:1500], "url": e.url or ""}
+            for e in message.embeds if e.title or e.description
+        ],
+        "attachments": [
+            {"name": a.filename, "url": a.url, "image": (a.content_type or "").startswith("image/")}
+            for a in message.attachments
+        ],
+        "stickers": [s.name for s in message.stickers],
+        "buttons": bool(message.components),
+        "via_admin": bot.conversations.sent_by_admin(message.id),
+    }
+
+
+async def dm_channel(bot: "DuckyBot", user_id: int) -> tuple[discord.User, discord.DMChannel]:
+    user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+    channel = user.dm_channel or await user.create_dm()
+    return user, channel
+
+
+def search_members(bot: "DuckyBot", query: str) -> list[dict[str, Any]]:
+    guild = bot.get_guild(bot.config.guild_id)
+    if guild is None:
+        return []
+    needle = query.casefold().strip()
+    out = []
+    for member in guild.members:
+        if member.bot:
+            continue
+        names = (member.name, member.display_name, member.global_name or "")
+        if needle and not any(needle in n.casefold() for n in names) and needle != str(member.id):
+            continue
+        out.append({
+            "user_id": str(member.id), "name": member.display_name, "username": member.name,
+            "avatar": member.display_avatar.url, "linked": bot.links.get(member.id) is not None,
+        })
+    out.sort(key=lambda m: m["name"].casefold())
+    return out[:MEMBER_RESULTS]
+
+
 # --- de app ----------------------------------------------------------------------
 
 def setup_admin(app: web.Application, bot: "DuckyBot") -> None:
@@ -440,31 +494,114 @@ def setup_admin(app: web.Application, bot: "DuckyBot") -> None:
         return json_response({"events": as_dicts(events)})
 
     async def api_stream(request: web.Request) -> web.StreamResponse:
+        """Live: verkeer als gewone berichten, nieuwe DM's als ``event: dm``."""
         resp = web.StreamResponse(headers={
             "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no",
         })
         secure_headers(resp)
         await resp.prepare(request)
-        queue = bot.traffic.subscribe()
+        traffic = bot.traffic.subscribe()
+        dms = bot.conversations.subscribe()
         stop = asyncio.ensure_future(closing.wait())
+        pending: dict[asyncio.Future, str] = {}
         try:
             while not closing.is_set():
-                get = asyncio.ensure_future(queue.get())
-                done, _ = await asyncio.wait({get, stop}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
-                if get in done:
-                    event = get.result()
-                    data = json.dumps(asdict(event), ensure_ascii=False, default=str)
-                    await resp.write(f"id: {event.id}\ndata: {data}\n\n".encode())
-                else:
-                    get.cancel()
-                    if not done:
-                        await resp.write(b": ping\n\n")  # houdt proxy's en de verbinding wakker
+                if "traffic" not in pending.values():
+                    pending[asyncio.ensure_future(traffic.get())] = "traffic"
+                if "dm" not in pending.values():
+                    pending[asyncio.ensure_future(dms.get())] = "dm"
+                done, _ = await asyncio.wait({*pending, stop}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    await resp.write(b": ping\n\n")  # houdt proxy's en de verbinding wakker
+                for task in done:
+                    kind = pending.pop(task, None)
+                    if kind == "traffic":
+                        event = task.result()
+                        data = json.dumps(asdict(event), ensure_ascii=False, default=str)
+                        await resp.write(f"id: {event.id}\ndata: {data}\n\n".encode())
+                    elif kind == "dm":
+                        data = json.dumps(task.result(), ensure_ascii=False)
+                        await resp.write(f"event: dm\ndata: {data}\n\n".encode())
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         finally:
             stop.cancel()
-            bot.traffic.unsubscribe(queue)
+            for task in pending:
+                task.cancel()
+            bot.traffic.unsubscribe(traffic)
+            bot.conversations.unsubscribe(dms)
         return resp
+
+    def user_id_of(request: web.Request) -> int:
+        raw = request.match_info["user_id"]
+        if not raw.isdigit():
+            raise web.HTTPNotFound()
+        return int(raw)
+
+    def error(status: int, text: str) -> web.Response:
+        return web.json_response({"error": text}, status=status)
+
+    async def api_conversations(_request: web.Request) -> web.Response:
+        return json_response({"items": bot.conversations.all(), "unread": bot.conversations.unread_count()})
+
+    async def api_conversation(request: web.Request) -> web.Response:
+        user_id = user_id_of(request)
+        before = request.query.get("before", "")
+        try:
+            user, channel = await dm_channel(bot, user_id)
+            messages = [m async for m in channel.history(
+                limit=HISTORY_PAGE, before=discord.Object(int(before)) if before.isdigit() else None)]
+        except discord.NotFound:
+            return error(404, "Deze Discord-gebruiker bestaat niet (meer).")
+        except discord.HTTPException as exc:
+            return error(502, f"Discord gaf een fout: {exc.text or exc.status}")
+        messages.reverse()  # oudste eerst
+        if not before:  # alles tot nu is gezien; ook als de serverklok iets achterloopt op Discord
+            newest = messages[-1].created_at.timestamp() if messages else 0
+            bot.conversations.mark_read(user_id, max(time.time(), newest))
+        guild = bot.get_guild(cfg.guild_id)
+        member = guild.get_member(user_id) if guild else None
+        return json_response({
+            "user": {
+                "user_id": str(user.id), "name": member.display_name if member else user.display_name,
+                "username": user.name, "avatar": user.display_avatar.url, "in_server": member is not None,
+                "linked": bot.links.get(user_id) is not None,
+            },
+            "messages": [serialize_message(bot, m) for m in messages],
+            "more": len(messages) == HISTORY_PAGE,
+        })
+
+    async def api_send(request: web.Request) -> web.Response:
+        if not same_origin(request) or request.content_type != "application/json":
+            return error(403, "Verzoek geweigerd.")
+        user_id = user_id_of(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            return error(400, "Geen geldige JSON.")
+        text = str(body.get("text", "") if isinstance(body, dict) else "").strip()
+        if not text:
+            return error(400, "Het bericht is leeg.")
+        if len(text) > MAX_DM:
+            return error(400, f"Een bericht mag hooguit {MAX_DM} tekens hebben.")
+        try:
+            user, channel = await dm_channel(bot, user_id)
+            if user.bot:
+                return error(400, "Een bot kan geen DM's van Kwakkel krijgen.")
+            message = await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+        except discord.NotFound:
+            return error(404, "Deze Discord-gebruiker bestaat niet (meer).")
+        except discord.Forbidden:
+            return error(409, "Dit lid accepteert geen DM's van Kwakkel (DM's dicht of geen gedeelde server).")
+        except discord.HTTPException as exc:
+            return error(502, f"Discord gaf een fout: {exc.text or exc.status}")
+        bot.conversations.add_admin_message(message.id)
+        bot.traffic.record("in", "beheer", "DM verstuurd via de beheerpagina", actor=client_ip(request),
+                           naar=str(user), tekst=text)
+        return json_response({"message": serialize_message(bot, message)})
+
+    async def api_members(request: web.Request) -> web.Response:
+        return json_response({"items": search_members(bot, request.query.get("q", ""))})
 
     async def on_shutdown(_app: web.Application) -> None:
         closing.set()
@@ -482,3 +619,7 @@ def setup_admin(app: web.Application, bot: "DuckyBot") -> None:
     r.add_get("/admin/api/moderation", api(api_moderation))
     r.add_get("/admin/api/activity", api(api_activity))
     r.add_get("/admin/api/activity/stream", api(api_stream))
+    r.add_get("/admin/api/conversations", api(api_conversations))
+    r.add_get("/admin/api/conversations/{user_id}", api(api_conversation))
+    r.add_post("/admin/api/conversations/{user_id}", api(api_send))
+    r.add_get("/admin/api/members", api(api_members))

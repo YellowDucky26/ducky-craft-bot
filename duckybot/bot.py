@@ -14,7 +14,7 @@ from .config import Config
 from .instrument import describe_interaction, http_trace, instrument_discord
 from .jellyfin import Jellyfin
 from .jellyseerr import Jellyseerr
-from .storage import LinkStore, ModerationStore, StateStore
+from .storage import ConversationStore, LinkStore, ModerationStore, StateStore
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +50,20 @@ def seerr_name(user: dict[str, Any]) -> str:
     )
 
 
+def message_preview(message: discord.Message) -> str:
+    """Korte tekst voor de gesprekslijst: de tekst, anders de titel van een embed of de bijlage."""
+    if message.content:
+        return message.content
+    for embed in message.embeds:
+        if embed.title or embed.description:
+            return embed.title or embed.description or ""
+    if message.attachments:
+        return f"📎 {message.attachments[0].filename}"
+    if message.stickers:
+        return f"Sticker: {message.stickers[0].name}"
+    return ""
+
+
 def presence_text(online: int) -> str:
     return "Kijkt naar 1 online lid" if online == 1 else f"Kijkt naar {online} online leden"
 
@@ -68,6 +82,7 @@ class DuckyBot(commands.Bot):
         self.state = StateStore(config.data_dir)
         self.moderation = ModerationStore(config.data_dir)
         self.traffic = ActivityLog(config.data_dir)
+        self.conversations = ConversationStore(config.data_dir)
         self.http_session: aiohttp.ClientSession | None = None
         self.seerr: Jellyseerr
         self.jellyfin: Jellyfin | None = None
@@ -159,6 +174,8 @@ class DuckyBot(commands.Bot):
         self.traffic.record("in", "discord", summary, actor=f"{interaction.user} in {where}", **detail)
 
     async def on_message(self, message: discord.Message) -> None:
+        if message.guild is None:
+            self.note_dm(message)
         if self.user and not message.author.bot:
             dm = message.guild is None
             pinged = self.user in message.mentions or bool(
@@ -176,6 +193,18 @@ class DuckyBot(commands.Bot):
                     tekst=message.content, bijlagen=[a.filename for a in message.attachments],
                 )
         await self.process_commands(message)
+
+    def note_dm(self, message: discord.Message) -> None:
+        """Gesprekslijst van de beheerpagina bijwerken; ook voor berichten van de bot zelf."""
+        from_user = not (self.user and message.author.id == self.user.id)
+        other = message.author if from_user else getattr(message.channel, "recipient", None)
+        if other is None or (from_user and message.author.bot):
+            return
+        self.conversations.note(
+            other.id, name=getattr(other, "display_name", None) or other.name,
+            avatar=other.display_avatar.url, ts=message.created_at.timestamp(),
+            preview=message_preview(message), from_user=from_user, message_id=message.id,
+        )
 
     async def on_member_join(self, member: discord.Member) -> None:
         if member.guild.id == self.config.guild_id:
