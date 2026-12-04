@@ -419,10 +419,18 @@ URL, of de webhook-agent of het meldingstype staat uit).
 | Nieuw in Jellyfin (met posters) | elke `DIGEST_DAY` om `REPORT_TIME`, of dagelijks | `DIGEST_CHANNEL_ID`, anders `ANNOUNCE_CHANNEL_ID` | `DIGEST=weekly`, `daily` of `off` |
 | Inactieve Jellyfin-accounts | de 1e van de maand om `REPORT_TIME` | adminkanaal | `INACTIVE_DAYS` (0 = uit) |
 | Lid heeft de server verlaten (of is gekickt/verbannen) | direct | `LEAVE_CHANNEL_ID`, anders adminkanaal | altijd aan |
+| Iemand begint in Jellyfin een film of serie te kijken | binnen 30 seconden | `WATCHING_CHANNEL_ID` | leeg = uit; `WATCHING_IGNORE_USERS` slaat gebruikers over |
 
 De tijden gelden in de tijdzone `TZ` (standaard `Europe/Amsterdam`). Posters
 in het overzicht komen van `JELLYFIN_PUBLIC_URL`; die moet dus vanaf internet
 bereikbaar zijn, anders blijven de plaatjes leeg.
+
+Voor *begint te kijken* kijkt de bot elke 30 seconden naar de sessies in
+Jellyfin (daarvoor zijn `JELLYFIN_URL` en `JELLYFIN_API_KEY` nodig). Alleen
+films en series tellen, geen muziek. Kijkt iemand binnen 3 uur verder in
+dezelfde film of serie, bijvoorbeeld de volgende aflevering of na een pauze,
+dan volgt geen nieuwe melding. Wie al keek toen de bot startte, wordt niet
+gemeld.
 
 Bij een vertrek toont de bot hoe lang iemand lid was en welke rollen die had.
 Had het lid een Jellyseerr-koppeling, dan staan er knoppen onder om het

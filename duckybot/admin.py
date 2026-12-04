@@ -257,6 +257,7 @@ async def integrations(bot: "DuckyBot") -> list[dict[str, Any]]:
             ("Nieuwe titels", digest),
             ("Kanaal", channel_label(bot, cfg.digest_channel_id or cfg.announce_channel_id)),
             ("Inactieve accounts", f"op de 1e, na {cfg.inactive_days} dagen" if cfg.inactive_days else "uit"),
+            ("Begint te kijken", channel_label(bot, cfg.watching_channel_id) if cfg.watching_channel_id else "uit"),
         ],
     ))
     return out
