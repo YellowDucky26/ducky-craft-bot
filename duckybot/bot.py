@@ -28,6 +28,7 @@ EXTENSIONS = (
     "duckybot.cogs.embeds",
     "duckybot.cogs.moderation",
     "duckybot.cogs.chat",
+    "duckybot.cogs.outage",
 )
 
 BOT_NAME = "Kwakkel"

@@ -110,6 +110,13 @@ class Config:
     ai_timeout: int = 90             # seconden
     ai_rate_limit: int = 6           # berichten per gebruiker per minuut; 0 = onbeperkt
 
+    # Storingen melden met /report-outage bij de homelab-agent (n8n-webhook); leeg = uit.
+    agent_url: str = ""
+    agent_secret: str = ""
+    agent_role_ids: frozenset[int] = field(default_factory=frozenset)  # leeg = alleen admins
+    agent_rate_limit: int = 3        # meldingen per lid per uur; 0 = onbeperkt
+    agent_timeout: int = 600         # seconden
+
     # Beheerpagina op /admin; leeg = uit.
     admin_password: str = ""
     # De tekst van alle berichten lezen (AI-kanalen, kanalen meelezen op de beheerpagina).
@@ -130,6 +137,10 @@ class Config:
     @property
     def ai_enabled(self) -> bool:
         return bool(self.ai_url and self.ai_model)
+
+    @property
+    def agent_enabled(self) -> bool:
+        return bool(self.agent_url and self.agent_secret)
 
     @property
     def needs_message_content(self) -> bool:
@@ -179,6 +190,11 @@ class Config:
             ai_max_tokens=_int("AI_MAX_TOKENS", 800),
             ai_timeout=_int("AI_TIMEOUT", 90),
             ai_rate_limit=_int("AI_RATE_LIMIT", 6),
+            agent_url=_str("AGENT_URL"),
+            agent_secret=_str("AGENT_SECRET"),
+            agent_role_ids=_ids("AGENT_ROLE_IDS"),
+            agent_rate_limit=_int("AGENT_RATE_LIMIT", 3),
+            agent_timeout=_int("AGENT_TIMEOUT", 600),
             admin_password=_str("ADMIN_PASSWORD"),
             message_content_intent=_bool("MESSAGE_CONTENT_INTENT"),
             web_port=_int("WEB_PORT", 8688),
@@ -213,6 +229,12 @@ class Config:
             problems.append("AI_URL is ingesteld maar AI_MODEL niet (bv. AI_MODEL=llama3.1:8b)")
         if not 0 < cfg.warn_timeout_minutes <= 28 * 24 * 60:
             problems.append("WARN_TIMEOUT_MINUTES moet tussen 1 en 40320 (28 dagen) liggen")
+        if cfg.agent_url and not cfg.agent_secret:
+            problems.append("AGENT_URL is ingesteld maar AGENT_SECRET niet")
+        if cfg.agent_url and not re.match(r"https?://", cfg.agent_url):
+            problems.append(f"AGENT_URL moet met http:// of https:// beginnen, niet '{cfg.agent_url}'")
+        if not 30 <= cfg.agent_timeout <= 840:
+            problems.append("AGENT_TIMEOUT moet tussen 30 en 840 seconden liggen")
         if cfg.admin_password and len(cfg.admin_password) < 12:
             problems.append("ADMIN_PASSWORD moet minstens 12 tekens hebben")
         if problems:

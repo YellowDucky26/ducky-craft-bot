@@ -75,6 +75,7 @@ Zusterproject van
 | `/inactive` | admin | Jellyfin-accounts die al `INACTIVE_DAYS` dagen niets hebben gekeken. |
 | `/ask question:` | iedereen | Vraag iets aan de lokale AI (als die is ingesteld). |
 | `/chat-reset` | iedereen | Laat Kwakkel het gesprek in dit kanaal vergeten. |
+| `/report-outage service: description:` | melders (`AGENT_ROLE_IDS`) / admin | Storing melden bij de homelab-agent, die kijkt of er echt iets mis is (als die is ingesteld). |
 | `/warn member: reason:` | moderator | Waarschuwing met DM aan het lid. Na `WARN_TIMEOUT_AFTER` waarschuwingen volgt automatisch een time-out. |
 | `/warnings member:` | moderator | Alle cases van een lid. |
 | `/unwarn case:` | moderator | Een waarschuwing intrekken. |
@@ -197,6 +198,32 @@ van redeneermodellen (`<think>...</think>`) worden weggelaten.
 
 Staat zowel de AI als `FORWARD_USER_ID` aan, dan worden berichten waarop de AI
 antwoordt niet doorgestuurd. Die gesprekken zie je in het verkeer op de beheerpagina.
+
+### Storingen melden met `/report-outage`
+
+Leden kunnen melden dat iets niet werkt, bijvoorbeeld "Jellyfin laadt niet op
+de tv". De bot stuurt de melding naar een homelab-agent: een n8n-workflow die
+met Claude Code **alleen-lezend** op de servers kijkt (containers, logs,
+configuratie, documentatie). Het lid krijgt binnen een paar minuten een kort
+antwoord, alleen voor hem zichtbaar: is er iets mis, of ziet alles er aan de
+kant van de server goed uit? Dat antwoord bevat geen interne details zoals
+IP-adressen, hostnamen of logregels.
+
+Het volledige verslag gaat naar de beheerder. Stelt de agent een oplossing
+voor, dan staan de exacte commando's in dat verslag, en worden ze pas
+uitgevoerd als de beheerder op *Ja, voer uit* klikt. Wat een lid typt, telt
+voor de agent alleen als aanwijzing en nooit als opdracht.
+
+| Variabele | Betekenis |
+|---|---|
+| `AGENT_URL` | Webhook van de agent, bv. `http://192.168.1.12:5678/webhook/storing`. Leeg = uit. |
+| `AGENT_SECRET` | Gedeeld geheim, gaat mee als header `X-Agent-Secret`. Moet gelijk zijn aan `AGENT_SECRET` van n8n. |
+| `AGENT_ROLE_IDS` | Rollen die mogen melden. Leeg = alleen admins. |
+| `AGENT_RATE_LIMIT` | Meldingen per lid per uur (standaard 3, 0 = onbeperkt). |
+| `AGENT_TIMEOUT` | Hoelang de bot op het antwoord wacht, 30-840 s (standaard 600). |
+
+De agent pakt één zaak tegelijk; is hij bezig, dan vraagt de bot het lid het
+over een paar minuten opnieuw te proberen.
 
 ### Beheerpagina
 
@@ -447,7 +474,7 @@ curl -X POST http://<bot-host>:8688/notify \
 | `color` | `"#rrggbb"` of een getal |
 | `url`, `image` | titel-link en thumbnail |
 
-`GET /health` geeft `{"ok": true, "discord": true, "version": "1.5.0"}` als de
+`GET /health` geeft `{"ok": true, "discord": true, "version": "1.6.0"}` als de
 bot verbonden is. Handig voor monitoring; de Docker-image gebruikt het ook als
 healthcheck.
 
@@ -463,6 +490,13 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest
 
 De tests draaien zonder Discord en zonder echte Jellyseerr. Ze gebruiken een
 nep-API en bootsen de placeholder-vervanging van Jellyseerr na.
+
+## Bijwerken naar 1.6
+
+Versie 1.6 voegt `/report-outage` toe. Zonder `AGENT_URL` staat het uit en
+verandert er niets. Om het te gebruiken: zet `AGENT_URL`, `AGENT_SECRET` en
+eventueel `AGENT_ROLE_IDS` in `bot.env` (zie hierboven) en draai
+`docker compose pull && docker compose up -d`.
 
 ## Bijwerken van 1.4 naar 1.5
 
