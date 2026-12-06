@@ -482,7 +482,7 @@ curl -X POST http://<bot-host>:8688/notify \
 | `color` | `"#rrggbb"` of een getal |
 | `url`, `image` | titel-link en thumbnail |
 
-`GET /health` geeft `{"ok": true, "discord": true, "version": "1.6.0"}` als de
+`GET /health` geeft `{"ok": true, "discord": true, "version": "1.7.0"}` als de
 bot verbonden is. Handig voor monitoring; de Docker-image gebruikt het ook als
 healthcheck.
 
@@ -499,9 +499,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest
 De tests draaien zonder Discord en zonder echte Jellyseerr. Ze gebruiken een
 nep-API en bootsen de placeholder-vervanging van Jellyseerr na.
 
-## Bijwerken naar 1.6
+## Bijwerken naar 1.7
 
-Versie 1.6 voegt `/report-outage` toe. Zonder `AGENT_URL` staat het uit en
+Versie 1.7 voegt `/report-outage` toe. Zonder `AGENT_URL` staat het uit en
 verandert er niets. Om het te gebruiken: zet `AGENT_URL`, `AGENT_SECRET` en
 eventueel `AGENT_ROLE_IDS` in `bot.env` (zie hierboven) en draai
 `docker compose pull && docker compose up -d`.
