@@ -13,7 +13,9 @@ from duckybot.activity import ActivityLog
 from duckybot.bot import presence_text
 from duckybot.cogs.accounts import Accounts, find_inactive, leave_embed, membership_length, top
 from duckybot.cogs.invites import Invites
-from duckybot.cogs.library import Library, describe_session, digest_due, group_new_items
+from duckybot.cogs.library import (
+    Library, describe_session, digest_due, group_new_items, watch_starts, watching_embed,
+)
 from duckybot.cogs.media import EMAIL_RE, Media
 from duckybot.cogs.notifications import Notifications, parse_color
 from duckybot.config import Config
@@ -513,6 +515,74 @@ def test_describe_session():
     assert describe_session(episode) == "⏸️ **Kwak** — Severance S02E03 · Who Is Alive? · 30%\n-# Jellyfin Web op Firefox"
     movie = {"UserName": "Eend", "NowPlayingItem": {"Type": "Movie", "Name": "Dune", "ProductionYear": 2021}}
     assert describe_session(movie) == "▶️ **Eend** — Dune (2021)"
+
+
+def watch_session(user="Kwak", item_id="e1", series="s1", kind="Episode", **extra):
+    item = {"Type": kind, "Id": item_id, "Name": "Who Is Alive?", "ParentIndexNumber": 2, "IndexNumber": 3}
+    if kind == "Episode":
+        item.update(SeriesId=series, SeriesName="Severance")
+    return {"UserId": f"id-{user}", "UserName": user, "NowPlayingItem": item, **extra}
+
+
+def test_watch_starts_once_per_user_and_series():
+    t0 = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
+    seen = {}
+    assert len(watch_starts([watch_session()], seen, t0)) == 1
+    # volgende aflevering, zelfde serie: geen nieuwe melding
+    assert watch_starts([watch_session(item_id="e2")], seen, t0 + timedelta(minutes=50)) == []
+    # gestopt, na een uur pauze verder: nog steeds niet
+    assert watch_starts([], seen, t0 + timedelta(hours=2)) == []
+    assert watch_starts([watch_session(item_id="e3")], seen, t0 + timedelta(hours=3)) == []
+    # ruim na de cooldown wel weer
+    assert len(watch_starts([watch_session(item_id="e4")], seen, t0 + timedelta(hours=7))) == 1
+    # iemand anders, of een andere serie: meteen
+    t1 = t0 + timedelta(hours=8)
+    started = watch_starts([watch_session(item_id="e4"), watch_session(user="Eend"),
+                            watch_session(item_id="x", series="s2")], seen, t1)
+    assert [(s["UserName"], s["NowPlayingItem"]["Id"]) for s in started] == [("Eend", "e1"), ("Kwak", "x")]
+
+
+def test_watch_starts_skips_music_ignored_users_and_duplicates():
+    now = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
+    song = watch_session(kind="Audio", item_id="song")
+    two_devices = [watch_session(DeviceName="tv"), watch_session(DeviceName="telefoon")]
+    assert watch_starts([song, *two_devices, watch_session(user="Ruben")], {}, now, ignore=frozenset({"ruben"}))         == [two_devices[0]]
+
+
+def test_watching_embed():
+    episode = watching_embed(watch_session(Client="Jellyfin Web", DeviceName="Firefox"), "https://jf.example")
+    assert episode.author.name == "🍿 Kwak is begonnen met kijken"
+    assert episode.title == "Severance" and episode.description == "📺 S02E03 · Who Is Alive?"
+    assert episode.url == "https://jf.example/web/#/details?id=s1"
+    assert episode.thumbnail.url == "https://jf.example/Items/s1/Images/Primary?maxHeight=300"
+    assert episode.footer.text == "Jellyfin Web op Firefox"
+    movie = watch_session(kind="Movie", item_id="m1")
+    movie["NowPlayingItem"].update(Name="Dune", ProductionYear=2021)
+    embed = watching_embed(movie, "")
+    assert (embed.title, embed.description, embed.url) == ("Dune", "🎬 Film · 2021", None)
+
+
+async def test_check_watching_primes_then_announces(tmp_path):
+    from duckybot.jellyfin import JellyfinError
+
+    bot = FakeBot(make_config(tmp_path, watching_channel_id=99))
+    sessions = [watch_session()]
+
+    async def now_playing():
+        if sessions is None:
+            raise JellyfinError("weg", 502)
+        return sessions
+
+    bot.jellyfin = SimpleNamespace(now_playing=now_playing)
+    cog = Library(bot)
+    t0 = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
+    assert await cog.check_watching(t0) == 0          # keek al bij het starten
+    sessions = [watch_session(), watch_session(user="Eend")]
+    assert await cog.check_watching(t0 + timedelta(seconds=30)) == 1
+    sessions = None                                   # storing: geen crash, niets gemeld
+    assert await cog.check_watching(t0 + timedelta(seconds=60)) == 0
+    assert [(channel, kw["embed"].author.name) for channel, kw in bot.sent] == [
+        (99, "🍿 Eend is begonnen met kijken")]
 
 
 def test_group_new_items():

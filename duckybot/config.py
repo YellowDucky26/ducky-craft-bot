@@ -25,6 +25,11 @@ def _ids(name: str) -> frozenset[int]:
     return frozenset(int(part) for part in _str(name).replace(" ", "").split(",") if part)
 
 
+def _names(name: str) -> frozenset[str]:
+    """Komma-gescheiden namen, hoofdletterongevoelig."""
+    return frozenset(part.strip().casefold() for part in _str(name).split(",") if part.strip())
+
+
 def _url(name: str, default: str = "") -> str:
     return _str(name, default).rstrip("/")
 
@@ -87,6 +92,10 @@ class Config:
     digest_day: int = 4            # bij weekly: 0 = maandag ... 4 = vrijdag
     digest_channel_id: int = 0     # standaard het aankondigingskanaal
     inactive_days: int = 60        # 0 = geen maandoverzicht
+
+    # Melding zodra iemand in Jellyfin een film of serie begint te kijken; 0 = uit.
+    watching_channel_id: int = 0
+    watching_ignore_users: frozenset[str] = field(default_factory=frozenset)  # Jellyfin-namen, casefolded
 
     # DM's aan de bot en pings van de bot worden als DM naar deze gebruiker doorgestuurd; 0 = uit.
     forward_user_id: int = 0
@@ -174,6 +183,8 @@ class Config:
             digest_day=WEEKDAYS.get(_str("DIGEST_DAY", "vrijdag").lower(), -1),
             digest_channel_id=_int("DIGEST_CHANNEL_ID"),
             inactive_days=_int("INACTIVE_DAYS", 60),
+            watching_channel_id=_int("WATCHING_CHANNEL_ID"),
+            watching_ignore_users=_names("WATCHING_IGNORE_USERS"),
             forward_user_id=_int("FORWARD_USER_ID"),
             mod_role_ids=_ids("MOD_ROLE_IDS"),
             mod_log_channel_id=_int("MOD_LOG_CHANNEL_ID"),

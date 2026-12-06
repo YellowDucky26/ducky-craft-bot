@@ -1,4 +1,5 @@
 """De Jellyfin-bibliotheek: wie kijkt er nu, wat is er nieuw, en het geplande overzicht."""
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -6,6 +7,7 @@ from typing import Any
 
 import discord
 from discord import app_commands
+import aiohttp
 from discord.ext import commands, tasks
 
 from ..bot import BOT_NAME, COLOR_BRAND, DuckyBot
@@ -40,6 +42,69 @@ def describe_session(session: dict[str, Any]) -> str:
     if device:
         line += f"\n-# {device}"
     return line
+
+
+WATCH_TYPES = ("Movie", "Episode")
+WATCH_POLL_SECONDS = 30
+# Wie binnen deze tijd verder kijkt in dezelfde film of serie (volgende aflevering, na een pauze
+# of op een ander apparaat), wordt niet opnieuw gemeld.
+WATCH_COOLDOWN = timedelta(hours=3)
+
+
+def watch_key(session: dict[str, Any]) -> tuple[str, str]:
+    """Per gebruiker per film of serie: een hele avond bingen is één melding."""
+    item = session["NowPlayingItem"]
+    return (session.get("UserId") or session.get("UserName") or "?", item.get("SeriesId") or item.get("Id") or "?")
+
+
+def watch_starts(
+    sessions: list[dict[str, Any]],
+    seen: dict[tuple[str, str], datetime],
+    now: datetime,
+    *,
+    ignore: frozenset[str] = frozenset(),
+    cooldown: timedelta = WATCH_COOLDOWN,
+) -> list[dict[str, Any]]:
+    """De sessies die net met een film of serie zijn begonnen. Werkt ``seen`` (sleutel → laatst gezien) bij."""
+    started = []
+    for session in sessions:
+        item = session.get("NowPlayingItem") or {}
+        if item.get("Type") not in WATCH_TYPES:
+            continue  # geen muziek, audioboeken of trailers
+        if (session.get("UserName") or "").casefold() in ignore:
+            continue
+        key = watch_key(session)
+        last = seen.get(key)
+        if last is None or now - last > cooldown:
+            started.append(session)
+        seen[key] = now
+    for key in [key for key, last in seen.items() if now - last > cooldown]:
+        del seen[key]
+    return started
+
+
+def watching_embed(session: dict[str, Any], public_base: str) -> discord.Embed:
+    item = session["NowPlayingItem"]
+    if item.get("Type") == "Episode":
+        title = item.get("SeriesName") or "Onbekende serie"
+        detail = f"📺 {episode_code(item)} · {item.get('Name', '')}"
+        poster_id = item.get("SeriesId") or item["Id"]
+    else:
+        title = item.get("Name") or "?"
+        year = item.get("ProductionYear")
+        detail = f"🎬 Film{f' · {year}' if year else ''}"
+        poster_id = item["Id"]
+    embed = discord.Embed(
+        title=title[:256], description=detail, color=COLOR_BRAND,
+        url=details_url(public_base, poster_id) if public_base else None,
+    )
+    embed.set_author(name=f"🍿 {session.get('UserName') or 'Iemand'} is begonnen met kijken")
+    if public_base:
+        embed.set_thumbnail(url=image_url(public_base, poster_id))
+    device = " op ".join(part for part in (session.get("Client"), session.get("DeviceName")) if part)
+    if device:
+        embed.set_footer(text=device)
+    return embed
 
 
 @dataclass
@@ -93,14 +158,57 @@ def report_time(cfg) -> time:
 class Library(commands.Cog):
     def __init__(self, bot: DuckyBot):
         self.bot = bot
+        self._watch_seen: dict[tuple[str, str], datetime] = {}
+        self._watch_primed = False   # de eerste ronde na het starten alleen onthouden, niet melden
+        self._watch_failing = False  # een storing maar één keer loggen
 
     async def cog_load(self) -> None:
         if self.bot.jellyfin and self.bot.config.digest != "off":
             self.daily_digest.change_interval(time=report_time(self.bot.config))
             self.daily_digest.start()
+        if self.bot.jellyfin and self.bot.config.watching_channel_id:
+            self.watch_sessions.start()
 
     async def cog_unload(self) -> None:
         self.daily_digest.cancel()
+        self.watch_sessions.cancel()
+
+    # --- wie begint er te kijken -----------------------------------------
+
+    async def check_watching(self, now: datetime | None = None) -> int:
+        """Eén ronde: nieuwe kijkers melden. Geeft het aantal verstuurde meldingen terug."""
+        assert self.bot.jellyfin is not None
+        cfg = self.bot.config
+        try:
+            sessions = await self.bot.jellyfin.now_playing()
+        except (JellyfinError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            if not self._watch_failing:
+                log.warning("Jellyfin-sessies ophalen mislukt (meldingen pauzeren tot het weer lukt): %s", exc)
+                self._watch_failing = True
+            return 0
+        if self._watch_failing:
+            log.info("Jellyfin-sessies zijn weer bereikbaar")
+            self._watch_failing = False
+        started = watch_starts(
+            sessions, self._watch_seen, now or datetime.now(cfg.tz), ignore=cfg.watching_ignore_users
+        )
+        if not self._watch_primed:
+            self._watch_primed = True
+            return 0
+        for session in started:
+            await self.bot.send_to(cfg.watching_channel_id, embed=watching_embed(session, cfg.jellyfin_public_url))
+        return len(started)
+
+    @tasks.loop(seconds=WATCH_POLL_SECONDS)
+    async def watch_sessions(self) -> None:
+        try:
+            await self.check_watching()
+        except Exception:  # de lus mag nooit stoppen
+            log.exception("Fout bij het controleren van wie er kijkt")
+
+    @watch_sessions.before_loop
+    async def before_watch(self) -> None:
+        await self.bot.wait_until_ready()
 
     def new_titles_embeds(self, titles: list[NewTitle]) -> list[discord.Embed]:
         base = self.bot.config.jellyfin_public_url
