@@ -230,8 +230,7 @@ over een paar minuten opnieuw te proberen.
 ### Prompts naar Claude
 
 De gebruikers in `PROMPT_USER_IDS` kunnen Kwakkel een DM sturen of `/prompt`
-gebruiken; Claude antwoordt, en kan daarbij **alleen-lezend** op de servers
-kijken. DM en `/prompt` delen één gesprek per gebruiker, tot `/prompt-reset` of
+gebruiken; Claude antwoordt, en kan daarbij op de servers kijken. DM en `/prompt` delen één gesprek per gebruiker, tot `/prompt-reset` of
 een herstart van de bot. DM's van anderen werken zoals voorheen. De teksten
 staan, net als andere DM's, in het verkeer op de beheerpagina.
 
@@ -241,6 +240,14 @@ staan, net als andere DM's, in het verkeer op de beheerpagina.
 | `PROMPT_SECRET` | Gedeeld geheim, gaat mee als header `X-Agent-Secret`. |
 | `PROMPT_USER_IDS` | Discord-gebruikers-ID's die prompts mogen sturen. |
 | `PROMPT_TIMEOUT` | Hoelang de bot op het antwoord wacht, 30-840 s (standaard 600). |
+| `PROMPT_EXEC_URL` | Uitvoerdienst, bv. `http://192.168.1.12:8083/run`. Leeg = Claude kan alleen lezen. |
+| `PROMPT_EXEC_SECRET` | Eigen geheim van de uitvoerdienst. |
+
+Met `PROMPT_EXEC_URL` kan Claude ook commando's laten uitvoeren. Een vast script
+(geen AI) in de uitvoerdienst beslist: bekende veilige commando's lopen meteen
+en worden gemeld, al het andere geldt als kritiek. Daarvoor stuurt de bot een
+embed met de exacte commando's en de knoppen *Uitvoeren* en *Afwijzen*. Zonder
+klik binnen 30 minuten, of na een herstart van de bot, gebeurt er niets.
 
 ### Beheerpagina
 

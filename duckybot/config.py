@@ -131,6 +131,9 @@ class Config:
     prompt_secret: str = ""
     prompt_user_ids: frozenset[int] = field(default_factory=frozenset)
     prompt_timeout: int = 600        # seconden
+    # Commando's uit het gesprek laten uitvoeren; kritieke pas na een klik. Leeg = alleen-lezen.
+    prompt_exec_url: str = ""
+    prompt_exec_secret: str = ""
 
     # Beheerpagina op /admin; leeg = uit.
     admin_password: str = ""
@@ -219,6 +222,8 @@ class Config:
             prompt_secret=_str("PROMPT_SECRET"),
             prompt_user_ids=_ids("PROMPT_USER_IDS"),
             prompt_timeout=_int("PROMPT_TIMEOUT", 600),
+            prompt_exec_url=_str("PROMPT_EXEC_URL"),
+            prompt_exec_secret=_str("PROMPT_EXEC_SECRET"),
             admin_password=_str("ADMIN_PASSWORD"),
             message_content_intent=_bool("MESSAGE_CONTENT_INTENT"),
             web_port=_int("WEB_PORT", 8688),
@@ -263,6 +268,10 @@ class Config:
             problems.append("PROMPT_URL is ingesteld maar PROMPT_SECRET of PROMPT_USER_IDS niet")
         if cfg.prompt_url and not re.match(r"https?://", cfg.prompt_url):
             problems.append(f"PROMPT_URL moet met http:// of https:// beginnen, niet '{cfg.prompt_url}'")
+        if cfg.prompt_exec_url and not cfg.prompt_exec_secret:
+            problems.append("PROMPT_EXEC_URL is ingesteld maar PROMPT_EXEC_SECRET niet")
+        if cfg.prompt_exec_url and not re.match(r"https?://", cfg.prompt_exec_url):
+            problems.append(f"PROMPT_EXEC_URL moet met http:// of https:// beginnen, niet '{cfg.prompt_exec_url}'")
         if not 30 <= cfg.prompt_timeout <= 840:
             problems.append("PROMPT_TIMEOUT moet tussen 30 en 840 seconden liggen")
         if cfg.admin_password and len(cfg.admin_password) < 12:
