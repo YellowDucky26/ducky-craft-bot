@@ -76,6 +76,8 @@ Zusterproject van
 | `/ask question:` | iedereen | Vraag iets aan de lokale AI (als die is ingesteld). |
 | `/chat-reset` | iedereen | Laat Kwakkel het gesprek in dit kanaal vergeten. |
 | `/report-outage service: description:` | melders (`AGENT_ROLE_IDS`) / admin | Storing melden bij de homelab-agent, die kijkt of er echt iets mis is (als die is ingesteld). |
+| `/prompt prompt: [new]` | `PROMPT_USER_IDS` | Een prompt naar Claude sturen; alleen jij ziet het antwoord (als dat is ingesteld). |
+| `/prompt-reset` | `PROMPT_USER_IDS` | Een nieuw gesprek met Claude beginnen. |
 | `/warn member: reason:` | moderator | Waarschuwing met DM aan het lid. Na `WARN_TIMEOUT_AFTER` waarschuwingen volgt automatisch een time-out. |
 | `/warnings member:` | moderator | Alle cases van een lid. |
 | `/unwarn case:` | moderator | Een waarschuwing intrekken. |
@@ -224,6 +226,21 @@ voor de agent alleen als aanwijzing en nooit als opdracht.
 
 De agent pakt één zaak tegelijk; is hij bezig, dan vraagt de bot het lid het
 over een paar minuten opnieuw te proberen.
+
+### Prompts naar Claude
+
+De gebruikers in `PROMPT_USER_IDS` kunnen Kwakkel een DM sturen of `/prompt`
+gebruiken; Claude antwoordt, en kan daarbij **alleen-lezend** op de servers
+kijken. DM en `/prompt` delen één gesprek per gebruiker, tot `/prompt-reset` of
+een herstart van de bot. DM's van anderen werken zoals voorheen. De teksten
+staan, net als andere DM's, in het verkeer op de beheerpagina.
+
+| Variabele | Betekenis |
+|---|---|
+| `PROMPT_URL` | Chatdienst van de homelab-agent, bv. `http://192.168.1.12:8082/chat`. Leeg = uit. |
+| `PROMPT_SECRET` | Gedeeld geheim, gaat mee als header `X-Agent-Secret`. |
+| `PROMPT_USER_IDS` | Discord-gebruikers-ID's die prompts mogen sturen. |
+| `PROMPT_TIMEOUT` | Hoelang de bot op het antwoord wacht, 30-840 s (standaard 600). |
 
 ### Beheerpagina
 

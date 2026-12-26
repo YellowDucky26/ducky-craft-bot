@@ -62,6 +62,8 @@ class Inbox(commands.Cog):
         reason = forward_reason(message, me)
         if reason is None:
             return
+        if reason == "dm" and self.bot.config.may_prompt(message.author.id):
+            return  # daar antwoordt Claude op (cogs/prompt.py)
         if getattr(self.bot, "ai", None) is not None and chat_trigger(message, me, self.bot.config):
             return  # daar antwoordt de AI op; het gesprek staat in het verkeerslog op de beheerpagina
 

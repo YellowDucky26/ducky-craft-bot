@@ -28,6 +28,8 @@ def chat_trigger(message: discord.Message, me: discord.abc.User, config: Config)
     if not config.ai_enabled or message.author.bot:
         return None
     if message.guild is None:
+        if config.may_prompt(message.author.id):
+            return None  # daar antwoordt Claude op (cogs/prompt.py)
         return "dm" if config.ai_dm else None
     if me in message.mentions or (message.guild.self_role and message.guild.self_role in message.role_mentions):
         return "ping"
