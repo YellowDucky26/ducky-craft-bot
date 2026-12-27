@@ -66,10 +66,52 @@ def create_app(bot: "DuckyBot") -> web.Application:
             return web.json_response({"ok": False, "error": "afleveren in Discord mislukt"}, status=502)
         return web.json_response({"ok": True})
 
+    async def read_update(request: web.Request) -> dict:
+        """Aanvraag van homelab-update; eigen geheim in X-Agent-Secret, zoals bij de homelab-agent."""
+        if not bot.config.updates_enabled:
+            raise web.HTTPNotFound(text="updates staan uit")
+        supplied = request.headers.get("X-Agent-Secret", "")
+        if not hmac.compare_digest(supplied.encode(), bot.config.updates_report_secret.encode()):
+            log.warning("Geweigerd: %s van %s (X-Agent-Secret klopt niet met UPDATES_REPORT_SECRET)",
+                        request.path, request.remote)
+            bot.traffic.record("in", "webhook", f"{request.path} geweigerd", status="fout",
+                               actor=request.remote or "", http=401)
+            raise web.HTTPUnauthorized(text="ongeldige X-Agent-Secret")
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="body is geen geldige JSON")
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="verwacht een JSON-object")
+        return payload
+
+    async def update_call(request: web.Request, summary: str, handler: str, failed: int) -> web.Response:
+        payload = await read_update(request)
+        cog = bot.get_cog("Updates")
+        if cog is None or not bot.is_ready():
+            raise web.HTTPServiceUnavailable(text="nog niet verbonden met Discord")
+        summary = f"{summary}: {str(payload.get('name') or payload.get('host') or '')[:80]}"
+        try:
+            ok = await getattr(cog, handler)(payload)
+        except ValueError as exc:
+            log.warning("%s geweigerd: %s", request.path, exc)
+            bot.traffic.record("in", "webhook", summary, status="fout", actor=request.remote or "", fout=str(exc))
+            raise web.HTTPBadRequest(text=str(exc))
+        bot.traffic.record("in", "webhook", summary, status="ok" if ok else "fout", actor=request.remote or "")
+        return web.json_response({"ok": ok}, status=200 if ok else failed)
+
+    async def updates_overview(request: web.Request) -> web.Response:
+        return await update_call(request, "Updateoverzicht", "handle_overview", 502)
+
+    async def updates_result(request: web.Request) -> web.Response:
+        return await update_call(request, "Uitslag van update", "handle_result", 404)
+
     app = web.Application(client_max_size=256 * 1024)
     app.router.add_get("/health", health)
     app.router.add_post("/webhook/jellyseerr", jellyseerr_webhook)
     app.router.add_post("/notify", notify)
+    app.router.add_post("/updates/overview", updates_overview)
+    app.router.add_post("/updates/result", updates_result)
     setup_admin(app, bot)
     return app
 

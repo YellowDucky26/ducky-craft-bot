@@ -249,6 +249,28 @@ en worden gemeld, al het andere geldt als kritiek. Daarvoor stuurt de bot een
 embed met de exacte commando's en de knoppen *Uitvoeren* en *Afwijzen*. Zonder
 klik binnen 30 minuten, of na een herstart van de bot, gebeurt er niets.
 
+### Container-updates goedkeuren
+
+`homelab-update` stuurt elke zondag per host een overzicht naar de bot. Per
+container staat er een regel met de status en de knoppen *Bijwerken* en
+*Overslaan*, alleen voor de gebruikers in `PROMPT_USER_IDS`. De bot werkt het
+bericht bij als de update start en als de uitslag binnenkomt: ⏳ wacht op
+akkoord, 🔄 bezig, ✅ bijgewerkt, ↩️ teruggezet, ❌ mislukt, ⛔ overgeslagen of
+⌛ verlopen. De knoppen werken ook na een herstart van de bot, tot het akkoord
+verloopt (8 dagen) of er een nieuwer overzicht is.
+
+| Variabele | Betekenis |
+|---|---|
+| `UPDATES_CHANNEL_ID` | Kanaal voor het overzicht. Leeg = uit. |
+| `UPDATES_REPORT_SECRET` | Geheim waarmee de hosts insturen (`X-Agent-Secret`). |
+| `UPDATES_EXEC_URL` | Uitvoerdienst, bv. `http://192.168.1.12:8083/update`. |
+| `UPDATE_SECRET` | Controleert de handtekening van een akkoord. |
+
+`PROMPT_EXEC_SECRET` en `PROMPT_USER_IDS` moeten ook ingevuld zijn. De bot
+heeft in het kanaal *View Channel*, *Send Messages* en *Embed Links* nodig. Is
+de bot niet bereikbaar, dan plaatst `homelab-update` het overzicht zelf via een
+webhook, met weblinks in plaats van knoppen.
+
 ### Beheerpagina
 
 Zet `ADMIN_PASSWORD` (minstens 12 tekens, bv. `openssl rand -base64 18`) en open
@@ -522,6 +544,11 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest
 
 De tests draaien zonder Discord en zonder echte Jellyseerr. Ze gebruiken een
 nep-API en bootsen de placeholder-vervanging van Jellyseerr na.
+
+## Bijwerken naar 1.10
+
+Versie 1.10 voegt het updateoverzicht met knoppen toe. Zonder
+`UPDATES_CHANNEL_ID` staat het uit en verandert er niets.
 
 ## Bijwerken naar 1.7
 

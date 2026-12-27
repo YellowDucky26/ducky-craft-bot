@@ -135,6 +135,12 @@ class Config:
     prompt_exec_url: str = ""
     prompt_exec_secret: str = ""
 
+    # Weekoverzicht van homelab-update met knoppen, voor prompt_user_ids; kanaal 0 = uit.
+    updates_channel_id: int = 0
+    updates_report_secret: str = ""  # header X-Agent-Secret van de hosts
+    updates_exec_url: str = ""       # /update van de uitvoerdienst, met prompt_exec_secret
+    update_secret: str = ""          # controleert de handtekening van een akkoord
+
     # Beheerpagina op /admin; leeg = uit.
     admin_password: str = ""
     # De tekst van alle berichten lezen (AI-kanalen, kanalen meelezen op de beheerpagina).
@@ -162,6 +168,11 @@ class Config:
 
     def may_prompt(self, user_id: int) -> bool:
         return bool(self.prompt_url and self.prompt_secret) and user_id in self.prompt_user_ids
+
+    @property
+    def updates_enabled(self) -> bool:
+        return bool(self.updates_channel_id and self.updates_report_secret and self.updates_exec_url
+                    and self.update_secret and self.prompt_exec_secret and self.prompt_user_ids)
 
     @property
     def needs_message_content(self) -> bool:
@@ -224,6 +235,10 @@ class Config:
             prompt_timeout=_int("PROMPT_TIMEOUT", 600),
             prompt_exec_url=_str("PROMPT_EXEC_URL"),
             prompt_exec_secret=_str("PROMPT_EXEC_SECRET"),
+            updates_channel_id=_int("UPDATES_CHANNEL_ID"),
+            updates_report_secret=_str("UPDATES_REPORT_SECRET"),
+            updates_exec_url=_str("UPDATES_EXEC_URL"),
+            update_secret=_str("UPDATE_SECRET"),
             admin_password=_str("ADMIN_PASSWORD"),
             message_content_intent=_bool("MESSAGE_CONTENT_INTENT"),
             web_port=_int("WEB_PORT", 8688),
@@ -272,6 +287,13 @@ class Config:
             problems.append("PROMPT_EXEC_URL is ingesteld maar PROMPT_EXEC_SECRET niet")
         if cfg.prompt_exec_url and not re.match(r"https?://", cfg.prompt_exec_url):
             problems.append(f"PROMPT_EXEC_URL moet met http:// of https:// beginnen, niet '{cfg.prompt_exec_url}'")
+        if cfg.updates_channel_id and not cfg.updates_enabled:
+            problems.append("UPDATES_CHANNEL_ID is ingesteld, maar UPDATES_REPORT_SECRET, UPDATES_EXEC_URL, UPDATE_SECRET, "
+                            "PROMPT_EXEC_SECRET of PROMPT_USER_IDS niet")
+        if cfg.updates_exec_url and not re.match(r"https?://", cfg.updates_exec_url):
+            problems.append(f"UPDATES_EXEC_URL moet met http:// of https:// beginnen, niet '{cfg.updates_exec_url}'")
+        if cfg.updates_enabled and cfg.updates_report_secret in (cfg.update_secret, cfg.prompt_exec_secret):
+            problems.append("UPDATES_REPORT_SECRET moet een eigen geheim zijn, niet UPDATE_SECRET of PROMPT_EXEC_SECRET")
         if not 30 <= cfg.prompt_timeout <= 840:
             problems.append("PROMPT_TIMEOUT moet tussen 30 en 840 seconden liggen")
         if cfg.admin_password and len(cfg.admin_password) < 12:

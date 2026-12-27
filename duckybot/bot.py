@@ -30,6 +30,7 @@ EXTENSIONS = (
     "duckybot.cogs.chat",
     "duckybot.cogs.outage",
     "duckybot.cogs.prompt",
+    "duckybot.cogs.updates",
 )
 
 BOT_NAME = "Kwakkel"

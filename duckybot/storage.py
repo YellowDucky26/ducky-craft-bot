@@ -149,6 +149,34 @@ class ModerationStore:
         return out
 
 
+class UpdateStore:
+    """Weekoverzichten van homelab-update (updates.json): regels per update en de berichten waar ze in staan."""
+
+    def __init__(self, data_dir: str):
+        self._path = Path(data_dir) / "updates.json"
+        self.rows: dict[str, dict[str, Any]] = {}
+        self.messages: dict[str, dict[str, Any]] = {}
+        if self._path.exists():
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+            self.rows, self.messages = data["rows"], data["messages"]
+
+    def save(self) -> None:
+        write_json(self._path, {"rows": self.rows, "messages": self.messages})
+
+    def prune(self, before: float) -> bool:
+        """Oude berichten vergeten, en regels die daardoor nergens meer in staan."""
+        old = [m for m, x in self.messages.items() if x["created"] < before]
+        for message_id in old:
+            del self.messages[message_id]
+        shown = {line.get("key") for m in self.messages.values() for line in m["lines"]}
+        stale = [k for k, r in self.rows.items() if r["created"] < before and k not in shown]
+        for key in stale:
+            del self.rows[key]
+        if old or stale:
+            self.save()
+        return bool(old or stale)
+
+
 class ConversationStore:
     """Met wie de bot DM-gesprekken heeft, voor de beheerpagina (conversations.json).
 
