@@ -66,14 +66,13 @@ def create_app(bot: "DuckyBot") -> web.Application:
             return web.json_response({"ok": False, "error": "afleveren in Discord mislukt"}, status=502)
         return web.json_response({"ok": True})
 
-    async def read_update(request: web.Request) -> dict:
-        """Aanvraag van homelab-update; eigen geheim in X-Agent-Secret, zoals bij de homelab-agent."""
-        if not bot.config.updates_enabled:
-            raise web.HTTPNotFound(text="updates staan uit")
+    async def read_agent(request: web.Request, enabled: bool, secret: str, name: str) -> dict:
+        """Aanvraag van homelab-update of n8n, met het gedeelde geheim ``name`` in X-Agent-Secret."""
+        if not enabled or not secret:
+            raise web.HTTPNotFound(text="staat uit")
         supplied = request.headers.get("X-Agent-Secret", "")
-        if not hmac.compare_digest(supplied.encode(), bot.config.updates_report_secret.encode()):
-            log.warning("Geweigerd: %s van %s (X-Agent-Secret klopt niet met UPDATES_REPORT_SECRET)",
-                        request.path, request.remote)
+        if not hmac.compare_digest(supplied.encode(), secret.encode()):
+            log.warning("Geweigerd: %s van %s (X-Agent-Secret klopt niet met %s)", request.path, request.remote, name)
             bot.traffic.record("in", "webhook", f"{request.path} geweigerd", status="fout",
                                actor=request.remote or "", http=401)
             raise web.HTTPUnauthorized(text="ongeldige X-Agent-Secret")
@@ -85,12 +84,12 @@ def create_app(bot: "DuckyBot") -> web.Application:
             raise web.HTTPBadRequest(text="verwacht een JSON-object")
         return payload
 
-    async def update_call(request: web.Request, summary: str, handler: str, failed: int) -> web.Response:
-        payload = await read_update(request)
-        cog = bot.get_cog("Updates")
+    async def agent_call(request: web.Request, payload: dict, cog_name: str, summary: str, handler: str,
+                         failed: int) -> web.Response:
+        cog = bot.get_cog(cog_name)
         if cog is None or not bot.is_ready():
             raise web.HTTPServiceUnavailable(text="nog niet verbonden met Discord")
-        summary = f"{summary}: {str(payload.get('name') or payload.get('host') or '')[:80]}"
+        summary = f"{summary}: {str(payload.get('name') or payload.get('host') or payload.get('title') or '')[:80]}"
         try:
             ok = await getattr(cog, handler)(payload)
         except ValueError as exc:
@@ -100,11 +99,24 @@ def create_app(bot: "DuckyBot") -> web.Application:
         bot.traffic.record("in", "webhook", summary, status="ok" if ok else "fout", actor=request.remote or "")
         return web.json_response({"ok": ok}, status=200 if ok else failed)
 
+    async def read_update(request: web.Request) -> dict:
+        cfg = bot.config
+        return await read_agent(request, cfg.updates_enabled, cfg.updates_report_secret, "UPDATES_REPORT_SECRET")
+
+    async def read_approval(request: web.Request) -> dict:
+        return await read_agent(request, bot.config.approvals_enabled, bot.config.agent_secret, "AGENT_SECRET")
+
     async def updates_overview(request: web.Request) -> web.Response:
-        return await update_call(request, "Updateoverzicht", "handle_overview", 502)
+        return await agent_call(request, await read_update(request), "Updates", "Updateoverzicht", "handle_overview", 502)
 
     async def updates_result(request: web.Request) -> web.Response:
-        return await update_call(request, "Uitslag van update", "handle_result", 404)
+        return await agent_call(request, await read_update(request), "Updates", "Uitslag van update", "handle_result", 404)
+
+    async def agent_approval(request: web.Request) -> web.Response:
+        return await agent_call(request, await read_approval(request), "Approvals", "Akkoordverzoek", "handle_approval", 502)
+
+    async def agent_result(request: web.Request) -> web.Response:
+        return await agent_call(request, await read_approval(request), "Approvals", "Uitslag van agent", "handle_result", 404)
 
     app = web.Application(client_max_size=256 * 1024)
     app.router.add_get("/health", health)
@@ -112,6 +124,8 @@ def create_app(bot: "DuckyBot") -> web.Application:
     app.router.add_post("/notify", notify)
     app.router.add_post("/updates/overview", updates_overview)
     app.router.add_post("/updates/result", updates_result)
+    app.router.add_post("/agent/approval", agent_approval)
+    app.router.add_post("/agent/result", agent_result)
     setup_admin(app, bot)
     return app
 

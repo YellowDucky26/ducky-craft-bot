@@ -249,6 +249,20 @@ en worden gemeld, al het andere geldt als kritiek. Daarvoor stuurt de bot een
 embed met de exacte commando's en de knoppen *Uitvoeren* en *Afwijzen*. Zonder
 klik binnen 30 minuten, of na een herstart van de bot, gebeurt er niets.
 
+### Commando's van de homelab-agent goedkeuren
+
+Stelt de homelab-agent bij een storing iets voor wat niet automatisch mag, dan
+plaatst Kwakkel dat verzoek met de exacte commando's en de knoppen *Uitvoeren*
+en *Afwijzen*. Alleen gebruikers in `PROMPT_USER_IDS` kunnen klikken, ook zonder
+VPN: de bot geeft de keuze intern door aan n8n. De status staat in hetzelfde
+bericht. Een verzoek is 4 uur geldig en overleeft een herstart van de bot.
+
+Dit staat aan zodra `AGENT_URL`, `AGENT_SECRET` en `PROMPT_USER_IDS` zijn
+ingevuld en er een kanaal is: `AGENT_CHANNEL_ID`, of anders `UPDATES_CHANNEL_ID`.
+n8n gebruikt `POST /agent/approval` en `POST /agent/result`, met `AGENT_SECRET`
+in de header `X-Agent-Secret`. Reageert de bot niet, dan plaatst n8n zelf een
+bericht met weblinks, die alleen op het LAN of via VPN werken.
+
 ### Container-updates goedkeuren
 
 `homelab-update` stuurt elke zondag per host een overzicht naar de bot. Per

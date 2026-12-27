@@ -177,6 +177,19 @@ class UpdateStore:
         return bool(old or stale)
 
 
+class ApprovalStore:
+    """Akkoordverzoeken van de homelab-agent (approvals.json), met de hervat-URL van n8n."""
+
+    def __init__(self, data_dir: str):
+        self._path = Path(data_dir) / "approvals.json"
+        self.rows: dict[str, dict[str, Any]] = {}
+        if self._path.exists():
+            self.rows = json.loads(self._path.read_text(encoding="utf-8"))
+
+    def save(self) -> None:
+        write_json(self._path, self.rows)
+
+
 class ConversationStore:
     """Met wie de bot DM-gesprekken heeft, voor de beheerpagina (conversations.json).
 

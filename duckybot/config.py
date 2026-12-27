@@ -125,6 +125,7 @@ class Config:
     agent_role_ids: frozenset[int] = field(default_factory=frozenset)  # leeg = alleen admins
     agent_rate_limit: int = 3        # meldingen per lid per uur; 0 = onbeperkt
     agent_timeout: int = 600         # seconden
+    agent_channel_id: int = 0        # akkoordverzoeken met knoppen, voor prompt_user_ids; 0 = uit
 
     # Prompts naar Claude via DM of /prompt, alleen voor deze gebruikers; leeg = uit.
     prompt_url: str = ""
@@ -165,6 +166,10 @@ class Config:
     @property
     def agent_enabled(self) -> bool:
         return bool(self.agent_url and self.agent_secret)
+
+    @property
+    def approvals_enabled(self) -> bool:
+        return bool(self.agent_enabled and self.agent_channel_id and self.prompt_user_ids)
 
     def may_prompt(self, user_id: int) -> bool:
         return bool(self.prompt_url and self.prompt_secret) and user_id in self.prompt_user_ids
@@ -229,6 +234,7 @@ class Config:
             agent_role_ids=_ids("AGENT_ROLE_IDS"),
             agent_rate_limit=_int("AGENT_RATE_LIMIT", 3),
             agent_timeout=_int("AGENT_TIMEOUT", 600),
+            agent_channel_id=_int("AGENT_CHANNEL_ID", _int("UPDATES_CHANNEL_ID")),
             prompt_url=_str("PROMPT_URL"),
             prompt_secret=_str("PROMPT_SECRET"),
             prompt_user_ids=_ids("PROMPT_USER_IDS"),
